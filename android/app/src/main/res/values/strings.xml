@@ -1,0 +1,287 @@
+<resources>
+    <string name="app_name">Dante\'s Inferno</string>
+
+    <!-- MainActivity -->
+    <string name="select_game_dir">Selecione a pasta do jogo (contendo default.xex)</string>
+    <string name="storage_permission_msg">O Dante\'s Inferno precisa de acesso ao armazenamento para ler os dados do jogo (~7.8GB).</string>
+    <string name="game_found">Arquivos do jogo encontrados!</string>
+    <string name="game_not_found">default.xex não encontrado na pasta selecionada.</string>
+    <string name="storage_access_title">Acesso aos Arquivos do Jogo</string>
+    <string name="storage_access_message_extracted">O Dante\'s Inferno precisa de acesso aos arquivos para ler a ISO extraída (~7.8GB) contendo default.xex.</string>
+    <string name="grant_btn">Conceder</string>
+    <string name="cancel_btn">Cancelar</string>
+    <string name="permission_denied_msg">Permissão negada. O jogo pode não encontrar os dados.</string>
+    <string name="game_files_title">Arquivos do Jogo</string>
+    <string name="game_files_message">Coloque a pasta \'game\' contendo \'default.xex\' e \'bigfile0.viv\' em /sdcard/DantesInferno/game, ou selecione a pasta onde os arquivos foram extraídos.</string>
+    <string name="select_folder_btn">Selecionar Pasta</string>
+    <string name="continue_btn">Continuar</string>
+
+    <!-- TitleActivity -->
+    <string name="boot_recovery_title">Recuperação de Inicialização</string>
+    <string name="boot_recovery_message">O driver customizado foi restaurado para o driver do sistema para garantir estabilidade.</string>
+    <string name="btn_start_game">INICIAR JOGO</string>
+    <string name="btn_resume_game">RETOMAR PARTIDA</string>
+    <string name="status_game_ready">Dados do Dante\'s Inferno prontos para iniciar</string>
+    <string name="status_game_paused_in_bg">Partida ativa em pausa · Toque para retomar</string>
+    <string name="btn_select_iso_start">SELECIONAR JOGO (PASTA / ISO)</string>
+    <string name="status_no_iso">Nenhuma ISO carregada (Toque para selecionar pasta ou .iso)</string>
+    <string name="btn_change_reinstall_iso">Trocar Jogo (Pasta / ISO)...</string>
+    <string name="select_source_title">Selecionar Origem do Jogo</string>
+    <string name="select_source_folder">📁 Pasta extraída (com default.xex)</string>
+    <string name="select_source_iso">💿 Imagem de disco Xbox 360 (.iso)</string>
+    <string name="folder_linked_success">Pasta vinculada: %1$s</string>
+    <string name="folder_missing_xex">A pasta selecionada não contém default.xex</string>
+    <string name="select_folder_toast">Escolha a pasta que contém default.xex</string>
+    <string name="gpu_driver_turnip_short">GPU: Driver Turnip</string>
+    <string name="gpu_driver_system_short">GPU: Driver Sistema Vulkan</string>
+    <string name="select_iso_toast">Selecione o arquivo ISO do Dante\'s Inferno (Xbox 360)</string>
+    <string name="iso_selection_cancelled">Seleção de ISO cancelada.</string>
+    <string name="processing_iso_selected">Processando imagem ISO selecionada... Aguarde.</string>
+    <string name="iso_linked_instant">ISO vinculada instantaneamente via descritor de arquivo!</string>
+    <string name="copying_iso_to_cache">Copiando %1$s para o cache do jogo...</string>
+    <string name="error_opening_iso">Erro ao abrir o arquivo ISO selecionado.</string>
+    <string name="copying_iso_progress">Copiando ISO (%1$d MB transferidos)...</string>
+    <string name="iso_loaded_success">ISO carregada com sucesso! Extraindo dados...</string>
+    <string name="error_processing_iso">Falha ao processar arquivo ISO: %1$s</string>
+    <string name="storage_access_message_iso">O Dante\'s Inferno precisa de acesso aos arquivos para ler o arquivo ISO e extrair o conteúdo do jogo.</string>
+
+    <string name="driver_desc_turnip_active">Turnip AdrenoTools (%1$s)%2$s [ATIVO]</string>
+    <string name="driver_desc_turnip_missing">Turnip ativado (Nenhum driver .zip instalado)</string>
+    <string name="driver_desc_system">Qualcomm OEM (Driver do Sistema Vulkan)</string>
+    <string name="driver_warn_a7xx_on_a6xx"> ⚠️ ALERTA: Driver A7xx em GPU A6xx!</string>
+
+    <!-- SettingsActivity -->
+    <string name="restarting_clean_process">Reiniciando jogo em processo limpo...</string>
+    <string name="driver_turnip_enabled">Driver Turnip ativado!</string>
+    <string name="driver_system_enabled">Driver do Sistema Qualcomm ativado (Estável)!</string>
+    <string name="a6xx_compat_enabled">Compatibilidade A6xx (noubwc) ATIVADA!</string>
+    <string name="a6xx_compat_disabled">Compatibilidade A6xx desativada.</string>
+    <string name="system_driver_restored">Driver do Sistema (Qualcomm OEM) restaurado.</string>
+    <string name="select_driver_zip_toast">Selecione o arquivo ZIP do driver Turnip (AdrenoTools)</string>
+    <string name="extracting_driver_package">Extraindo pacote de driver Turnip...</string>
+    <string name="driver_installed_success">Driver Turnip \'%1$s\' instalado com sucesso!</string>
+    <string name="no_vulkan_lib_found">Nenhuma biblioteca Vulkan .so encontrada no arquivo ZIP.</string>
+    <string name="error_extracting_driver">Erro ao extrair driver: %1$s</string>
+    <string name="cache_cleared_toast">Cache de shaders limpo!</string>
+    <string name="settings_saved_toast">Ajustes salvos. Reinicie o jogo para aplicar todas as alterações.</string>
+    <string name="cache_size_format">%1$.2f MB</string>
+
+    <string-array name="fps_opacity_options">
+        <item>90% (Padrão)</item>
+        <item>100% (Sólido)</item>
+        <item>60% (Translúcido)</item>
+        <item>35% (Muito Discreto)</item>
+    </string-array>
+    <string-array name="controller_opacity_options">
+        <item>70% (Padrão)</item>
+        <item>100% (Máxima Visibilidade)</item>
+        <item>50% (Sutil)</item>
+        <item>25% (Muito Transparente)</item>
+    </string-array>
+    <string-array name="resolution_scale_options">
+        <item>720p</item>
+        <item>1080p</item>
+        <item>Tela cheia</item>
+        <item>540p</item>
+    </string-array>
+    <string-array name="present_effect_options">
+        <item>Bilinear</item>
+        <item>FXAA</item>
+    </string-array>
+    <string-array name="anisotropic_options">
+        <item>Desativado (0x - Mais FPS)</item>
+        <item>Baixo (2x - Equilibrado)</item>
+        <item>Médio (4x)</item>
+        <item>Alto (16x - Máxima Nitidez)</item>
+        <item>Padrão do Jogo (Sem Override)</item>
+    </string-array>
+    <string-array name="vulkan_present_mode_options">
+        <item>FIFO (VSync Padrão)</item>
+        <item>Mailbox (Baixa Latência)</item>
+        <item>Immediate (Sem VSync)</item>
+    </string-array>
+    <string-array name="shader_threads_options">
+        <item>Automático (Recomendado)</item>
+        <item>2 Threads</item>
+        <item>4 Threads</item>
+        <item>1 Thread (Econômico)</item>
+    </string-array>
+
+    <!-- AppUpdater -->
+    <string name="error_github_http_code">GitHub API retornou código HTTP: %1$d</string>
+    <string name="error_no_release_found">Nenhuma release com APK do Android foi encontrada no repositório.</string>
+    <string name="update_file_not_found_toast">Arquivo de atualização não encontrado.</string>
+    <string name="permission_required_title">Permissão Necessária</string>
+    <string name="install_permission_message">Para atualizar o Dante\'s Inferno, conceda a permissão de instalar aplicativos desta fonte nas Configurações.</string>
+    <string name="settings_btn">Configurações</string>
+    <string name="error_opening_installer">Erro ao abrir instalador do APK: %1$s</string>
+    <string name="checking_updates_dialog">Verificando atualizações no GitHub...</string>
+    <string name="new_version_available_msg">Uma nova versão está disponível: %1$s\n\n%2$s</string>
+    <string name="default_release_notes">Melhorias e correções de desempenho.</string>
+    <string name="update_found_title">Atualização Encontrada!</string>
+    <string name="update_now_btn">Atualizar Agora</string>
+    <string name="later_btn">Mais Tarde</string>
+    <string name="up_to_date_title">Versão Atualizada</string>
+    <string name="already_latest_message">Você já está executando a versão mais recente (%1$s).\n\nDeseja baixar e reinstalar o APK mesmo assim?</string>
+    <string name="reinstall_btn">Reinstalar</string>
+    <string name="close_btn">Fechar</string>
+    <string name="already_latest_toast">Você já está executando a versão mais recente!</string>
+    <string name="error_checking_updates">Não foi possível verificar atualizações: %1$s</string>
+    <string name="error_create_cache_dir">Falha ao criar diretório de updates em cache.</string>
+    <string name="error_download_http_code">Servidor retornou código HTTP %1$d ao baixar o APK.</string>
+    <string name="error_file_too_large">Tamanho do arquivo recebido excede o limite seguro de 450 MB.</string>
+    <string name="error_finalize_apk">Falha ao finalizar o arquivo APK baixado.</string>
+    <string name="downloading_update_title">Baixando Atualização</string>
+    <string name="downloading_version">Baixando %1$s...</string>
+    <string name="downloading_progress_fmt">Baixando: %1$.1f MB / %2$.1f MB (%3$d%%)</string>
+    <string name="download_error_title">Erro no Download</string>
+    <string name="download_error_message">Falha ao baixar a atualização: %1$s</string>
+
+    <!-- activity_title.xml -->
+    <string name="content_desc_title_screen">Tela de Título do Dante\'s Inferno</string>
+    <string name="content_desc_settings">Configurações</string>
+    <string name="content_desc_gpu_driver">Driver GPU</string>
+    <string name="content_desc_start">Iniciar</string>
+    <string name="change_iso_label">Trocar ISO...</string>
+    <string name="settings_label">CONFIGURAÇÕES</string>
+    <string name="gpu_driver_turnip_full">GPU: Driver Turnip (AdrenoTools)</string>
+    <string name="status_game_ready_default">Dados do jogo carregados e prontos</string>
+    <string name="processing_iso_layout">Processando ISO do jogo... Aguarde.</string>
+
+    <!-- activity_settings.xml -->
+    <string name="back_arrow">←</string>
+    <string name="back_btn_label">VOLTAR</string>
+    <string name="settings_screen_title">CONFIGURAÇÕES DO DANTE\'S INFERNO</string>
+    <string name="section_gpu_driver">DRIVER GRÁFICO GPU (ADRENOTOOLS)</string>
+    <string name="label_custom_turnip_driver">Driver Turnip Customizado</string>
+    <string name="desc_custom_turnip_driver">Usa driver Mesa Turnip. Desative para usar o driver Qualcomm padrão.</string>
+    <string name="label_turbo_mode">Modo Turbo (GPU Boost)</string>
+    <string name="desc_turbo_mode">Solicita frequências máximas de clock para a GPU Adreno.</string>
+    <string name="label_a6xx_compat">Compatibilidade Adreno 6xx (sysmem, nolrz)</string>
+    <string name="desc_a6xx_compat">Força direct-to-system-memory e desativa GMEM tiling/UBWC (TU_DEBUG=sysmem,nolrz,noubwc). Corrige tela preta em Adreno 650/660.</string>
+    <string name="label_driver_status">Status do Driver:</string>
+    <string name="driver_status_system_active">Driver do Sistema: Qualcomm OEM [ATIVO]</string>
+    <string name="btn_install_driver_zip">📁 Instalar Driver Turnip (.zip)...</string>
+    <string name="btn_reset_system_driver">Restaurar Driver do Sistema (Qualcomm)</string>
+    <string name="section_virtual_controls">CONTROLES VIRTUAIS NA TELA</string>
+    <string name="label_show_touch_controls">Exibir Controles Touch</string>
+    <string name="desc_show_touch_controls">Desative caso utilize controle Bluetooth ou USB-C.</string>
+    <string name="label_controller_opacity">Opacidade dos Controles:</string>
+    <string name="section_stability_perf">ESTABILIDADE E DESEMPENHO</string>
+    <string name="label_disable_logs">Desativar Logs em Disco (Zero Stutters)</string>
+    <string name="desc_disable_logs">Desativa gravação de logs e validação de GPU, eliminando travamentos.</string>
+    <string name="label_fps_counter">Contador de FPS em Tempo Real</string>
+    <string name="desc_fps_counter">Exibe o HUD no centro superior com os FPS reais e tempo de quadro (ms).</string>
+    <string name="label_fps_opacity">Opacidade do Contador FPS:</string>
+    <string name="section_graphics_vulkan">CONFIGURAÇÕES GRÁFICAS (VULKAN)</string>
+    <string name="label_resolution_scale">Escala de Resolução:</string>
+    <string name="desc_resolution_scale">Limita o lado menor da imagem do jogo. Os controles mantêm a resolução da tela.</string>
+    <string name="label_present_effect">Filtro de Pós-Processamento:</string>
+    <string name="desc_present_effect">Bilinear ou suavização FXAA.</string>
+    <string name="label_anisotropic">Filtro Anisotrópico (Textura):</string>
+    <string name="desc_anisotropic">Desativado (0x) reduz drasticamente o uso de memória e eleva os FPS no celular.</string>
+    <string name="label_vulkan_present_mode">Modo Vulkan (Present Mode):</string>
+    <string name="desc_vulkan_present_mode">FIFO para estabilidade, Mailbox para ultra baixa latência.</string>
+    <string name="label_async_shaders">Compilação Assíncrona de Shaders</string>
+    <string name="desc_async_shaders">Compila shaders em segundo plano para evitar micro-travamentos.</string>
+    <string name="label_shader_threads">Threads de Criação de Pipeline:</string>
+    <string name="section_shader_cache">CACHE DE SHADERS (ANTI-TRAVAMENTOS)</string>
+    <string name="label_disk_cache">Shaders Pré-compilados em Disco:</string>
+    <string name="desc_shader_cache_benefit">Melhora a fluidez e evita congelamentos de até 1 segundo ao carregar efeitos novos. Ocupa poucos MB; limpe apenas se trocar de driver GPU.</string>
+    <string name="cache_size_zero">0.00 MB</string>
+    <string name="btn_clear_shader_cache">Limpar Cache de Shaders</string>
+    <string name="section_game_updates">ATUALIZAÇÕES DO JOGO</string>
+    <string name="btn_check_updates">🔄 Verificar Atualizações no GitHub...</string>
+    <string name="btn_save_apply_settings">💾 Salvar e Aplicar Configurações</string>
+    <string name="btn_restart_app">⚡ Reiniciar App (Limpeza de Processo)</string>
+
+    <string-array name="perf_profile_options">
+        <item>Equilibrado · 720p (Intermediário-Alto)</item>
+        <item>Qualidade · 1080p (Topo de Linha)</item>
+    </string-array>
+    <string-array name="game_language_options">
+        <item>Automático (Idioma do sistema)</item>
+        <item>Español</item>
+        <item>English</item>
+        <item>Français</item>
+        <item>Deutsch</item>
+        <item>Italiano</item>
+        <item>Português</item>
+    </string-array>
+    <string-array name="aspect_ratio_options">
+        <item>Tela Cheia (Ultrawide Hor+)</item>
+        <item>Original 16:9</item>
+    </string-array>
+
+    <string name="section_perf_profile">DESEMPENHO E IDIOMA</string>
+    <string name="label_perf_profile">Perfil de Desempenho:</string>
+    <string name="desc_perf_profile">Dois perfis otimizados para gama média-alta e alta: shaders assíncronos sem travamentos, 120 Hz e aniso 0x para máximos FPS.</string>
+    <string name="label_fps_limit">Meta de FPS e Guardião Térmico:</string>
+    <string name="desc_fps_limit">Auto mantém 60 FPS sem pausas artificiais e ativa 30 FPS nativos apenas em calor severo.</string>
+    <string-array name="fps_limit_options">
+        <item>Auto · Até 60 FPS (Recomendado)</item>
+        <item>Estável · 45 FPS</item>
+        <item>Fixo · 40 FPS (Cadência 120 Hz)</item>
+        <item>Máximo · 60 FPS (Sem redução térmica)</item>
+        <item>Fixo · 30 FPS (VBlank nativo GPU)</item>
+    </string-array>
+    <string name="label_game_language">Idioma do Jogo:</string>
+    <string name="desc_game_language">Define o idioma Xbox 360 dentro do jogo.</string>
+    <string name="label_aspect_ratio">Proporção de Tela:</string>
+    <string name="desc_aspect_ratio">Tela Cheia usa patches Hor+ sem esticar; 16:9 mantém o formato original.</string>
+    <string name="label_touch_camera_swipe">Deslizar para Mover Câmera</string>
+    <string name="desc_touch_camera_swipe">Permite girar a câmera deslizando na área direita da tela.</string>
+    <string name="label_camera_sensitivity">Sensibilidade da Câmera Tátil: %1$d%%</string>
+    <string name="btn_reset_hud_layout">↺ Redefinir Posição do HUD</string>
+    <string name="hud_layout_reset_toast">Layout do HUD redefinido.</string>
+
+    <string name="hud_btn_pause">☰</string>
+    <string name="hud_btn_edit">✎</string>
+    <string name="hud_btn_hide">👁</string>
+    <string name="hud_btn_show">👁+</string>
+    <string name="hud_lbl_light">LEVE</string>
+    <string name="hud_lbl_heavy">FORTE</string>
+    <string name="hud_lbl_cross">CRUZ</string>
+    <string name="hud_lbl_jump">PULO</string>
+    <string name="hud_lbl_block">BLOQ · LT</string>
+    <string name="hud_lbl_magic">MAGIA · LB</string>
+    <string name="hud_lbl_grab">AGARRAR · RT</string>
+    <string name="hud_lbl_use">USAR · RB</string>
+    <string name="hud_lbl_dodge">ESQUIVA / CAM</string>
+    <string name="hud_lbl_move">MOVER</string>
+
+    <string name="pause_menu_title">DANTE\'S INFERNO</string>
+    <string name="pause_menu_subtitle">Menu Rápido · O jogo continua em memória</string>
+    <string name="pause_resume_game">▶ Retomar Partida</string>
+    <string name="pause_send_start">⏸ Pausa / Inventário do Jogo (START)</string>
+    <string name="pause_edit_hud">✎ Personalizar HUD (Posição e Tamanho)</string>
+    <string name="pause_toggle_controls">Ocultar / Mostrar Botões na Tela</string>
+    <string name="pause_cam_swipe">Câmera Tátil por Deslize</string>
+    <string name="pause_cam_sens_fmt">Sensibilidade da Câmera: %1$d%%</string>
+    <string name="pause_go_launcher">🏠 Ir para o Launcher (Sem Fechar Partida)</string>
+    <string name="pause_exit_game">✕ Fechar Jogo Completamente</string>
+
+    <string name="editor_banner_title">EDITOR DE HUD PERSONALIZADO</string>
+    <string name="editor_banner_hint">Arraste qualquer botão e ajuste o tamanho individualmente</string>
+    <string name="editor_selected_fmt">Selecionado: %1$s (%2$d%%)</string>
+    <string name="editor_tap_hint">Toque em qualquer botão para redimensionar</string>
+    <string name="editor_reset_btn">↺ Redefinir</string>
+    <string name="editor_done_btn">✔ Concluir</string>
+    <string name="editor_saved_toast">Layout do HUD salvo</string>
+    <string name="battery_guard">Reduzir 1080p → 720p se a bateria passar de 42.5 °C</string>
+    <string name="native_output">Tela</string>
+    <string name="launch_config_summary">%1$s · %2$s · ≤ %3$d FPS</string>
+    <string name="restore_profile">Restaurar este perfil</string>
+    <string name="launcher_game_title">Dante\'s Inferno</string>
+    <string name="launcher_game_title_upper">DANTE\'S INFERNO</string>
+    <string name="launcher_subtitle_badge">ANDROID ARM64 · v1.0.18</string>
+    <string name="launcher_profile_heading">PERFIL DE DESEMPENHO</string>
+    <string name="profile_pill_balanced_title">Equilibrado</string>
+    <string name="profile_pill_balanced_sub">720p · Média-Alta</string>
+    <string name="profile_pill_quality_title">Qualidade</string>
+    <string name="profile_pill_quality_sub">1080p · Gama Alta</string>
+    <string name="tab_performance">Desempenho</string>
+    <string name="tab_graphics">Gráficos</string>
+    <string name="tab_controls">Controles</string>
+    <string name="tab_storage">Arquivos</string>
+</resources>

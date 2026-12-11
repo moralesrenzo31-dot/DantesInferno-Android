@@ -1,0 +1,10 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Holy Cross (Cross B) -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M10,3H14V8H19V12H14V21H10V12H5V8H10V3Z" />
+</vector>

@@ -1,0 +1,214 @@
+<resources>
+    <string name="app_name">Dante\'s Inferno</string>
+
+    <!-- MainActivity -->
+    <string name="select_game_dir">Выберите папку с игрой (содержащую default.xex)</string>
+    <string name="storage_permission_msg">Dante\'s Inferno нужен доступ к хранилищу для чтения данных игры (~7.8 ГБ).</string>
+    <string name="game_found">Файлы игры найдены!</string>
+    <string name="game_not_found">Файл default.xex не найден в выбранной папке.</string>
+    <string name="storage_access_title">Доступ к файлам игры</string>
+    <string name="storage_access_message_extracted">Dante\'s Inferno нужен доступ к файлам для чтения распакованного образа ISO (~7.8 ГБ), содержащего default.xex.</string>
+    <string name="grant_btn">Предоставить</string>
+    <string name="cancel_btn">Отмена</string>
+    <string name="permission_denied_msg">Разрешение не предоставлено. Игра может не найти данные.</string>
+    <string name="game_files_title">Файлы игры</string>
+    <string name="game_files_message">Поместите папку \'game\', содержащую \'default.xex\' и \'bigfile0.viv\', в /sdcard/DantesInferno/game, либо выберите папку, куда были распакованы файлы.</string>
+    <string name="select_folder_btn">Выбрать папку</string>
+    <string name="continue_btn">Продолжить</string>
+
+    <!-- TitleActivity -->
+    <string name="boot_recovery_title">Восстановление при запуске</string>
+    <string name="boot_recovery_message">Пользовательский драйвер был возвращён к системному для обеспечения стабильности.</string>
+    <string name="btn_start_game">ЗАПУСТИТЬ ИГРУ</string>
+    <string name="status_game_ready">Данные Dante\'s Inferno готовы к запуску</string>
+    <string name="btn_select_iso_start">ВЫБРАТЬ ISO И ЗАПУСТИТЬ</string>
+    <string name="status_no_iso">ISO не загружен (нажмите, чтобы выбрать ISO игры)</string>
+    <string name="btn_change_reinstall_iso">Сменить / переустановить ISO...</string>
+    <string name="gpu_driver_turnip_short">GPU: драйвер Turnip</string>
+    <string name="gpu_driver_system_short">GPU: системный драйвер Vulkan</string>
+    <string name="select_iso_toast">Выберите файл ISO Dante\'s Inferno (Xbox 360)</string>
+    <string name="iso_selection_cancelled">Выбор ISO отменён.</string>
+    <string name="processing_iso_selected">Обработка выбранного образа ISO... Подождите.</string>
+    <string name="iso_linked_instant">ISO мгновенно подключён через файловый дескриптор!</string>
+    <string name="copying_iso_to_cache">Копирование %1$s в кэш игры...</string>
+    <string name="error_opening_iso">Ошибка при открытии выбранного файла ISO.</string>
+    <string name="copying_iso_progress">Копирование ISO (%1$d МБ передано)...</string>
+    <string name="iso_loaded_success">ISO успешно загружен! Извлечение данных...</string>
+    <string name="error_processing_iso">Не удалось обработать файл ISO: %1$s</string>
+    <string name="storage_access_message_iso">Dante\'s Inferno нужен доступ к файлам для чтения ISO и извлечения содержимого игры.</string>
+
+    <!-- SettingsActivity -->
+    <string name="restarting_clean_process">Перезапуск игры в чистом процессе...</string>
+    <string name="driver_turnip_enabled">Драйвер Turnip включён!</string>
+    <string name="driver_system_enabled">Включён системный драйвер Qualcomm (стабильный)!</string>
+    <string name="a6xx_compat_enabled">Совместимость A6xx (noubwc) ВКЛЮЧЕНА!</string>
+    <string name="a6xx_compat_disabled">Совместимость A6xx отключена.</string>
+    <string name="system_driver_restored">Восстановлен системный драйвер (Qualcomm OEM).</string>
+    <string name="select_driver_zip_toast">Выберите ZIP-файл драйвера Turnip (AdrenoTools)</string>
+    <string name="extracting_driver_package">Извлечение пакета драйвера Turnip...</string>
+    <string name="driver_installed_success">Драйвер Turnip «%1$s» успешно установлен!</string>
+    <string name="no_vulkan_lib_found">В ZIP-архиве не найдена библиотека Vulkan .so.</string>
+    <string name="error_extracting_driver">Ошибка при извлечении драйвера: %1$s</string>
+    <string name="cache_cleared_toast">Кэш шейдеров очищен!</string>
+    <string name="settings_saved_toast">Сохранено. Перезапустите игру для применения всех настроек.</string>
+    <string name="cache_size_format">%1$.2f МБ</string>
+
+    <string-array name="fps_opacity_options">
+        <item>90% (по умолчанию)</item>
+        <item>100% (сплошной)</item>
+        <item>60% (полупрозрачный)</item>
+        <item>35% (едва заметный)</item>
+    </string-array>
+    <string-array name="controller_opacity_options">
+        <item>70% (по умолчанию)</item>
+        <item>100% (максимальная видимость)</item>
+        <item>50% (сдержанный)</item>
+        <item>25% (почти прозрачный)</item>
+    </string-array>
+    <string-array name="resolution_scale_options">
+        <item>720p</item>
+        <item>1080p</item>
+        <item>Размер экрана</item>
+        <item>540p</item>
+    </string-array>
+    <string-array name="present_effect_options">
+        <item>Билинейный</item>
+        <item>FXAA</item>
+    </string-array>
+    <string-array name="anisotropic_options">
+        <item>Выключено (0x - больше FPS)</item>
+        <item>Низкий (2x - сбалансированный)</item>
+        <item>Средний (4x)</item>
+        <item>Высокий (16x - максимальная чёткость)</item>
+        <item>Как в игре (без переопределения)</item>
+    </string-array>
+    <string-array name="vulkan_present_mode_options">
+        <item>FIFO (обычная VSync)</item>
+        <item>Mailbox (низкая задержка)</item>
+        <item>Immediate (без VSync)</item>
+    </string-array>
+    <string-array name="shader_threads_options">
+        <item>Автоматически (рекомендуется)</item>
+        <item>2 потока</item>
+        <item>4 потока</item>
+        <item>1 поток (экономно)</item>
+    </string-array>
+
+    <!-- AppUpdater -->
+    <string name="error_github_http_code">GitHub API вернул код HTTP: %1$d</string>
+    <string name="error_no_release_found">В репозитории не найден релиз с APK для Android.</string>
+    <string name="update_file_not_found_toast">Файл обновления не найден.</string>
+    <string name="permission_required_title">Требуется разрешение</string>
+    <string name="install_permission_message">Чтобы обновить Dante\'s Inferno, разрешите установку приложений из этого источника в настройках.</string>
+    <string name="settings_btn">Настройки</string>
+    <string name="error_opening_installer">Ошибка при открытии установщика APK: %1$s</string>
+    <string name="checking_updates_dialog">Проверка обновлений на GitHub...</string>
+    <string name="new_version_available_msg">Доступна новая версия: %1$s\n\n%2$s</string>
+    <string name="default_release_notes">Улучшения производительности и исправления.</string>
+    <string name="update_found_title">Найдено обновление!</string>
+    <string name="update_now_btn">Обновить сейчас</string>
+    <string name="later_btn">Позже</string>
+    <string name="up_to_date_title">Версия актуальна</string>
+    <string name="already_latest_message">Вы уже используете последнюю версию (%1$s).\n\nВсё равно скачать и переустановить APK?</string>
+    <string name="reinstall_btn">Переустановить</string>
+    <string name="close_btn">Закрыть</string>
+    <string name="already_latest_toast">Вы уже используете последнюю версию!</string>
+    <string name="error_checking_updates">Не удалось проверить наличие обновлений: %1$s</string>
+    <string name="error_create_cache_dir">Не удалось создать каталог обновлений в кэше.</string>
+    <string name="error_download_http_code">Сервер вернул код HTTP %1$d при загрузке APK.</string>
+    <string name="error_file_too_large">Размер полученного файла превышает безопасный лимит в 450 МБ.</string>
+    <string name="error_finalize_apk">Не удалось завершить обработку загруженного файла APK.</string>
+    <string name="downloading_update_title">Загрузка обновления</string>
+    <string name="downloading_version">Загрузка %1$s...</string>
+    <string name="downloading_progress_fmt">Загрузка: %1$.1f МБ / %2$.1f МБ (%3$d%%)</string>
+    <string name="download_error_title">Ошибка загрузки</string>
+    <string name="download_error_message">Не удалось загрузить обновление: %1$s</string>
+
+    <!-- activity_title.xml -->
+    <string name="content_desc_title_screen">Титульный экран Dante\'s Inferno</string>
+    <string name="content_desc_settings">Настройки</string>
+    <string name="content_desc_gpu_driver">Драйвер GPU</string>
+    <string name="content_desc_start">Запустить</string>
+    <string name="change_iso_label">Сменить ISO...</string>
+    <string name="settings_label">НАСТРОЙКИ</string>
+    <string name="gpu_driver_turnip_full">GPU: драйвер Turnip (AdrenoTools)</string>
+    <string name="status_game_ready_default">Данные игры загружены и готовы</string>
+    <string name="processing_iso_layout">Обработка ISO игры... Подождите.</string>
+
+    <!-- activity_settings.xml -->
+    <string name="back_arrow">←</string>
+    <string name="back_btn_label">НАЗАД</string>
+    <string name="settings_screen_title">НАСТРОЙКИ DANTE\'S INFERNO</string>
+    <string name="section_gpu_driver">ГРАФИЧЕСКИЙ ДРАЙВЕР GPU (ADRENOTOOLS)</string>
+    <string name="label_custom_turnip_driver">Пользовательский драйвер Turnip</string>
+    <string name="desc_custom_turnip_driver">Использует драйвер Mesa Turnip. Отключите, чтобы использовать стандартный драйвер Qualcomm.</string>
+    <string name="label_turbo_mode">Турбо-режим (разгон GPU)</string>
+    <string name="desc_turbo_mode">Запрашивает максимальные частоты для GPU Adreno.</string>
+    <string name="label_a6xx_compat">Совместимость с Adreno 6xx (sysmem, nolrz)</string>
+    <string name="desc_a6xx_compat">Принудительно включает direct-to-system-memory и отключает GMEM tiling/UBWC (TU_DEBUG=sysmem,nolrz,noubwc). Устраняет чёрный экран на Adreno 650/660.</string>
+    <string name="label_driver_status">Статус драйвера:</string>
+    <string name="driver_status_system_active">Системный драйвер: Qualcomm OEM [АКТИВЕН]</string>
+    <string name="btn_install_driver_zip">📁 Установить драйвер Turnip (.zip)...</string>
+    <string name="btn_reset_system_driver">Восстановить системный драйвер (Qualcomm)</string>
+    <string name="section_virtual_controls">ВИРТУАЛЬНОЕ УПРАВЛЕНИЕ НА ЭКРАНЕ</string>
+    <string name="label_show_touch_controls">Показывать сенсорное управление</string>
+    <string name="desc_show_touch_controls">Отключите, если используете Bluetooth- или USB-C-геймпад.</string>
+    <string name="label_controller_opacity">Прозрачность элементов управления:</string>
+    <string name="section_stability_perf">СТАБИЛЬНОСТЬ И ПРОИЗВОДИТЕЛЬНОСТЬ</string>
+    <string name="label_disable_logs">Отключить запись логов на диск (без подтормаживаний)</string>
+    <string name="desc_disable_logs">Отключает запись логов и проверку GPU, устраняя зависания.</string>
+    <string name="label_fps_counter">Счётчик FPS в реальном времени</string>
+    <string name="desc_fps_counter">Показывает HUD вверху экрана с реальным FPS и временем кадра (мс).</string>
+    <string name="label_fps_opacity">Прозрачность счётчика FPS:</string>
+    <string name="section_graphics_vulkan">ГРАФИЧЕСКИЕ НАСТРОЙКИ (VULKAN)</string>
+    <string name="label_resolution_scale">Масштаб разрешения:</string>
+    <string name="desc_resolution_scale">Ограничивает короткую сторону изображения. Разрешение сенсорных кнопок сохраняется.</string>
+    <string name="label_present_effect">Фильтр постобработки:</string>
+    <string name="desc_present_effect">Билинейный фильтр или сглаживание FXAA.</string>
+    <string name="label_anisotropic">Анизотропная фильтрация (текстуры):</string>
+    <string name="desc_anisotropic">Отключение (0x) значительно снижает использование памяти и повышает FPS на телефоне.</string>
+    <string name="label_vulkan_present_mode">Режим Vulkan (Present Mode):</string>
+    <string name="desc_vulkan_present_mode">FIFO для стабильности, Mailbox для сверхнизкой задержки.</string>
+    <string name="label_async_shaders">Асинхронная компиляция шейдеров</string>
+    <string name="desc_async_shaders">Компилирует шейдеры в фоне, чтобы избежать микрофризов.</string>
+    <string name="label_shader_threads">Потоки создания конвейера:</string>
+    <string name="section_shader_cache">КЭШ ШЕЙДЕРОВ (БЕЗ ФРИЗОВ)</string>
+    <string name="label_disk_cache">Предкомпилированные шейдеры:</string>
+    <string name="desc_shader_cache_benefit">Ускоряет игру и убирает фризы до 1 секунды при новых эффектах. Занимает пару МБ; очищайте только при смене драйвера GPU.</string>
+    <string name="cache_size_zero">0.00 МБ</string>
+    <string name="btn_clear_shader_cache">Очистить кэш шейдеров</string>
+    <string name="section_game_updates">ОБНОВЛЕНИЯ ИГРЫ</string>
+    <string name="btn_check_updates">🔄 Проверить обновления на GitHub...</string>
+    <string name="btn_save_apply_settings">💾 Сохранить и применить настройки</string>
+    <string name="btn_restart_app">⚡ Перезапустить приложение (чистый процесс)</string>
+    <string-array name="perf_profile_options">
+        <item>Баланс · 720p (Средне-высокий)</item>
+        <item>Качество · 1080p (Флагман)</item>
+    </string-array>
+    <string name="battery_guard">Снижать 1080p → 720p при нагреве батареи выше 42.5 °C</string>
+    <string name="desc_perf_profile">Два оптимизированных профиля: асинхронные шейдеры без фризов, 120 Гц и 0x анизотропия для максимума FPS.</string>
+    <string name="label_fps_limit">Лимит FPS и термозащита:</string>
+    <string name="desc_fps_limit">Авто держит до 60 FPS без искусственных пауз и включает нативные 30 FPS только при сильном нагреве.</string>
+    <string-array name="fps_limit_options">
+        <item>Авто · До 60 FPS (Рекомендуется)</item>
+        <item>Стабильно · 45 FPS</item>
+        <item>Фикс · 40 FPS (120 Гц)</item>
+        <item>Максимум · 60 FPS (Без снижения)</item>
+        <item>Фикс · 30 FPS (Нативный VBlank GPU)</item>
+    </string-array>
+    <string name="native_output">Экран</string>
+    <string name="launch_config_summary">%1$s · %2$s · ≤ %3$d FPS</string>
+    <string name="restore_profile">Восстановить этот профиль</string>
+    <string name="launcher_game_title">Dante\'s Inferno</string>
+    <string name="launcher_game_title_upper">DANTE\'S INFERNO</string>
+    <string name="launcher_subtitle_badge">ANDROID ARM64 · v1.0.18</string>
+    <string name="launcher_profile_heading">ПРОФИЛЬ ПРОИЗВОДИТЕЛЬНОСТИ</string>
+    <string name="profile_pill_balanced_title">Баланс</string>
+    <string name="profile_pill_balanced_sub">720p · Сред.-выс.</string>
+    <string name="profile_pill_quality_title">Качество</string>
+    <string name="profile_pill_quality_sub">1080p · Флагман</string>
+    <string name="tab_performance">Производительность</string>
+    <string name="tab_graphics">Графика</string>
+    <string name="tab_controls">Управление</string>
+    <string name="tab_storage">Файлы</string>
+</resources>
