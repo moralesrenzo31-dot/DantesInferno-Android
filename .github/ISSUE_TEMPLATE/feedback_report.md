@@ -9,7 +9,7 @@ labels: feedback
 - **Device Model / Modelo:** (e.g., POCO F5 Pro, Galaxy S23, RedMagic 9)
 - **SoC / GPU:** (e.g., Snapdragon 8+ Gen 1 / Adreno 730)
 - **Android Version / OS:** (e.g., Android 15 HyperOS)
-- **App Version:** `v1.0.18`
+- **App Version:** `v1.0.28`
 - **GPU Driver:** System Vulkan / Turnip (specify version if Turnip)
 - **Profile Used:** Balanced · 720p / Quality · 1080p
 

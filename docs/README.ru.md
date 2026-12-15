@@ -20,6 +20,18 @@
   <img src="https://img.shields.io/badge/Recomp-ReXGlue%20v0.10.0-C83B30?style=for-the-badge" alt="ReXGlue" />
 </p>
 
+<p align="center">
+  <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/latest">
+    <img src="https://img.shields.io/badge/⬇️_Скачать_APK-v1.0.28_(ARM64)-B92C20?style=for-the-badge" alt="Скачать APK" />
+  </a>
+  <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/new?template=feedback_report.md">
+    <img src="https://img.shields.io/badge/🧪_Сообщить_FPS-Отзыв-D4A762?style=for-the-badge" alt="Сообщить FPS" />
+  </a>
+  <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/discussions">
+    <img src="https://img.shields.io/badge/💬_Обсуждения-Перейти-2F6F4E?style=for-the-badge" alt="Обсуждения" />
+  </a>
+</p>
+
 Нативный порт **Dante's Inferno** (Xbox 360) для **Android (ARM64-v8a)** на основе статической рекомпиляции с использованием [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk), SDL3, Vulkan и опциональной поддержкой драйверов Turnip/Mesa через AdrenoTools.
 
 В отличие от традиционных эмуляторов и JIT, статическая рекомпиляция заранее переводит код PowerPC Xbox 360 в оптимизированный нативный код AArch64 (`-O3` + NEON + ThinLTO).

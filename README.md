@@ -16,8 +16,20 @@
   <img src="https://img.shields.io/badge/Platform-Android%20ARM64-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android ARM64" />
   <img src="https://img.shields.io/badge/Graphics-Vulkan%20%2B%20Turnip-E44D26?style=for-the-badge&logo=vulkan&logoColor=white" alt="Vulkan + Turnip" />
   <img src="https://img.shields.io/badge/Audio-OpenSL%20ES%20Zero--Underrun-007ACC?style=for-the-badge" alt="OpenSL ES" />
-  <img src="https://img.shields.io/badge/Android%2015-16%20KB%20Page%20Aligned-8A2BE2?style=for-the-badge" alt="16 KB Aligned" />
+  <img src="https://img.shields.io/badge/Android%2015-16%20KB%20Page%20Aligned-8A2BE2?style=for-the-badge&logo=android&logoColor=white" alt="16 KB Aligned" />
   <img src="https://img.shields.io/badge/Recomp-ReXGlue%20v0.10.0-C83B30?style=for-the-badge" alt="ReXGlue" />
+</p>
+
+<p align="center">
+  <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/latest">
+    <img src="https://img.shields.io/badge/⬇️_Download_Latest_APK-v1.0.28_(ARM64)-B92C20?style=for-the-badge" alt="Download Latest APK" />
+  </a>
+  <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/new?template=feedback_report.md">
+    <img src="https://img.shields.io/badge/🧪_Report_Your_Device_FPS-Feedback-D4A762?style=for-the-badge" alt="Report Your Device FPS" />
+  </a>
+  <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/discussions">
+    <img src="https://img.shields.io/badge/💬_Community_Discussions-Join-2F6F4E?style=for-the-badge" alt="Community Discussions" />
+  </a>
 </p>
 
 A native **Android (ARM64-v8a)** static recompilation port of **Dante's Inferno** (Xbox 360), powered by the [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk), SDL3, Vulkan, and optional AdrenoTools/Turnip custom drivers.
@@ -79,10 +91,18 @@ Switch directly from the launcher in **1 tap**:
 
 ---
 
-## 💬 Community Feedback & Testing
+## 💬 Community Feedback & Tested Devices
 
-This port is actively being optimized using real device telemetry and community testing!
-If you test it on your phone or tablet, please **[open a Feedback Issue](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/new?template=feedback_report.md)** in English, Spanish, Portuguese, or Russian with:
+We need testers across **Snapdragon, Dimensity (Mali), Exynos (Xclipse), and handhelds** (Odin 2, Retroid Pocket 5, tablets, etc.)!
+
+| Device | SoC / GPU | Driver | Profile | Status | Notes |
+|---|---|---|---|---|---|
+| **POCO F5 Pro** | Snapdragon 8+ Gen 1 / Adreno 730 | System Vulkan & Turnip | 720p / 1080p | ✅ Playable | Baseline dev device (Android 15 HyperOS, 120 Hz) |
+| **Snapdragon 8 Gen 2 / 3 / Elite** | Adreno 740 / 750 / 830 | System / Turnip | 720p / 1080p | 🧪 Testers wanted | Share your FPS in Issues or Discussions |
+| **Snapdragon 865 / 870 / 7+ Gen 2** | Adreno 650 / 725 | System / Turnip | Balanced · 720p | 🧪 Testers wanted | Share your FPS in Issues or Discussions |
+| **MediaTek Dimensity / Exynos / Tensor** | Mali / Immortalis / Xclipse | System Vulkan | Balanced · 720p | 🧪 Testers wanted | Help verify non-Adreno Vulkan compatibility |
+
+If you test it on your phone or tablet, please **[open a Feedback Issue](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/new?template=feedback_report.md)** or post in **[Discussions](https://github.com/moralesrenzo31-dot/DantesInferno-Android/discussions)** (EN / ES / PT / RU) with:
 - **Device model & SoC** (e.g. POCO F5 Pro / Snapdragon 8+ Gen 1)
 - **Android version** & GPU driver (**System Vulkan** vs **Turnip**)
 - **Profile tested** (`Balanced · 720p` or `Quality · 1080p`)

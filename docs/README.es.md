@@ -20,6 +20,18 @@
   <img src="https://img.shields.io/badge/Recomp-ReXGlue%20v0.10.0-C83B30?style=for-the-badge" alt="ReXGlue" />
 </p>
 
+<p align="center">
+  <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/latest">
+    <img src="https://img.shields.io/badge/⬇️_Descargar_Último_APK-v1.0.28_(ARM64)-B92C20?style=for-the-badge" alt="Descargar APK" />
+  </a>
+  <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/new?template=feedback_report.md">
+    <img src="https://img.shields.io/badge/🧪_Reportar_Tus_FPS-Feedback-D4A762?style=for-the-badge" alt="Reportar FPS" />
+  </a>
+  <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/discussions">
+    <img src="https://img.shields.io/badge/💬_Comunidad_y_Pruebas-Unirse-2F6F4E?style=for-the-badge" alt="Comunidad" />
+  </a>
+</p>
+
 Port nativo para **Android (ARM64-v8a)** mediante recompilación estática de **Dante's Inferno** (Xbox 360), impulsado por [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk), SDL3, Vulkan y soporte opcional de drivers personalizados Turnip/Mesa vía AdrenoTools.
 
 A diferencia de los emuladores tradicionales o JIT, la recompilación estática traduce el código PowerPC de Xbox 360 de forma anticipada a código nativo AArch64 (`-O3` + NEON + ThinLTO).
@@ -79,10 +91,18 @@ Cambia en **1 toque** desde el launcher:
 
 ---
 
-## 💬 Feedback de la Comunidad
+## 💬 Comunidad y Dispositivos Probados
 
-¡Queremos tu opinión para seguir optimizando el port!
-Si lo pruebas en tu dispositivo, abre un **[Issue de Feedback](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/new?template=feedback_report.md)** indicando:
+¡Buscamos testers en **Snapdragon, Dimensity (Mali), Exynos (Xclipse) y consolas Android** (Odin 2, Retroid Pocket 5, tablets, etc.)!
+
+| Dispositivo | SoC / GPU | Driver | Perfil | Estado | Notas |
+|---|---|---|---|---|---|
+| **POCO F5 Pro** | Snapdragon 8+ Gen 1 / Adreno 730 | System Vulkan y Turnip | 720p / 1080p | ✅ Jugable | Equipo base de desarrollo (Android 15 HyperOS, 120 Hz) |
+| **Snapdragon 8 Gen 2 / 3 / Elite** | Adreno 740 / 750 / 830 | System / Turnip | 720p / 1080p | 🧪 Se buscan pruebas | Comparte tus FPS en Issues o Discussions |
+| **Snapdragon 865 / 870 / 7+ Gen 2** | Adreno 650 / 725 | System / Turnip | Equilibrado · 720p | 🧪 Se buscan pruebas | Comparte tus FPS en Issues o Discussions |
+| **MediaTek Dimensity / Exynos / Tensor** | Mali / Immortalis / Xclipse | System Vulkan | Equilibrado · 720p | 🧪 Se buscan pruebas | Ayúdanos a validar GPUs fuera de Adreno |
+
+Si lo pruebas en tu dispositivo, abre un **[Issue de Feedback](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/new?template=feedback_report.md)** o comenta en **[Discussions](https://github.com/moralesrenzo31-dot/DantesInferno-Android/discussions)** indicando:
 - **Modelo de teléfono y SoC** (ej. POCO F5 Pro / Snapdragon 8+ Gen 1)
 - **Versión de Android** y driver GPU (**Vulkan del sistema** o **Turnip**)
 - **Perfil probado** (`Equilibrado · 720p` o `Calidad · 1080p`)

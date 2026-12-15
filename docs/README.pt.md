@@ -20,6 +20,18 @@
   <img src="https://img.shields.io/badge/Recomp-ReXGlue%20v0.10.0-C83B30?style=for-the-badge" alt="ReXGlue" />
 </p>
 
+<p align="center">
+  <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/latest">
+    <img src="https://img.shields.io/badge/⬇️_Baixar_Último_APK-v1.0.28_(ARM64)-B92C20?style=for-the-badge" alt="Baixar APK" />
+  </a>
+  <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/new?template=feedback_report.md">
+    <img src="https://img.shields.io/badge/🧪_Enviar_Seus_FPS-Feedback-D4A762?style=for-the-badge" alt="Enviar FPS" />
+  </a>
+  <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/discussions">
+    <img src="https://img.shields.io/badge/💬_Discussões_da_Comunidade-Entrar-2F6F4E?style=for-the-badge" alt="Discussões" />
+  </a>
+</p>
+
 Port nativo para **Android (ARM64-v8a)** por recompilação estática de **Dante's Inferno** (Xbox 360), baseado no [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk), SDL3, Vulkan e suporte opcional a drivers customizados Turnip/Mesa via AdrenoTools.
 
 Diferente de emuladores tradicionais ou JIT, a recompilação estática traduz previamente o executável PowerPC do Xbox 360 para código nativo AArch64 otimizado (`-O3` + NEON + ThinLTO).
