@@ -9,27 +9,25 @@
 </p>
 
 <p align="center">
-  <img src="../android/app/src/main/res/drawable-nodpi/title_screen.jpg" alt="Dante's Inferno Android Port" width="640" />
-</p>
-
-<p align="center">
-  <img src="https://img.shields.io/badge/Plataforma-Android%20ARM64-3DDC84?style=for-the-badge&logo=android&logoColor=white" alt="Android ARM64" />
-  <img src="https://img.shields.io/badge/Gráficos-Vulkan%20%2B%20Turnip-E44D26?style=for-the-badge&logo=vulkan&logoColor=white" alt="Vulkan + Turnip" />
-  <img src="https://img.shields.io/badge/Audio-OpenSL%20ES%20Sin%20Cortes-007ACC?style=for-the-badge" alt="OpenSL ES" />
-  <img src="https://img.shields.io/badge/Android%2015-Alineación%2016%20KB-8A2BE2?style=for-the-badge" alt="16 KB" />
-  <img src="https://img.shields.io/badge/Recomp-ReXGlue%20v0.10.0-C83B30?style=for-the-badge" alt="ReXGlue" />
+  <img src="social_preview_1280x640.jpg" alt="Dante's Inferno Port Nativo Android ARM64" width="800" />
 </p>
 
 <p align="center">
   <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/latest">
     <img src="https://img.shields.io/badge/⬇️_Descargar_Último_APK-v1.0.28_(ARM64)-B92C20?style=for-the-badge" alt="Descargar APK" />
   </a>
-  <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/new?template=feedback_report.md">
-    <img src="https://img.shields.io/badge/🧪_Reportar_Tus_FPS-Feedback-D4A762?style=for-the-badge" alt="Reportar FPS" />
+  <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/1">
+    <img src="https://img.shields.io/badge/🧪_Reportar_Tus_FPS-Issue_%231-D4A762?style=for-the-badge" alt="Reportar FPS" />
   </a>
   <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/discussions">
     <img src="https://img.shields.io/badge/💬_Comunidad_y_Pruebas-Unirse-2F6F4E?style=for-the-badge" alt="Comunidad" />
   </a>
+</p>
+
+<p align="center">
+  <a href="FAQ.md"><strong>❓ Guía Rápida, FAQ y Turnip</strong></a> ·
+  <a href="../COMPATIBILITY.md"><strong>📱 Lista de Compatibilidad</strong></a> ·
+  <a href="../CHANGELOG.md"><strong>📋 Historial de Cambios</strong></a>
 </p>
 
 Port nativo para **Android (ARM64-v8a)** mediante recompilación estática de **Dante's Inferno** (Xbox 360), impulsado por [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk), SDL3, Vulkan y soporte opcional de drivers personalizados Turnip/Mesa vía AdrenoTools.

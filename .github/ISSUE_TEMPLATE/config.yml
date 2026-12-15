@@ -1,0 +1,14 @@
+blank_issues_enabled: true
+contact_links:
+  - name: "⬇️ Download Latest Release APK (v1.0.28)"
+    url: https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/latest
+    about: Grab the newest 16 KB-aligned ARM64 launcher APK before reporting an issue.
+  - name: "🧪 Quick Device Compatibility & FPS Thread (Issue #1)"
+    url: https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/1
+    about: Drop your phone model, SoC, driver, and FPS in 10 seconds to help build the compatibility list!
+  - name: "❓ FAQ & Turnip Setup Guide (EN / ES)"
+    url: https://github.com/moralesrenzo31-dot/DantesInferno-Android/blob/main/docs/FAQ.md
+    about: Quick answers on ISO vs extracted folder, Mesa Turnip drivers, HUD gestures, and permissions.
+  - name: "💬 Community Discussions"
+    url: https://github.com/moralesrenzo31-dot/DantesInferno-Android/discussions
+    about: Ask questions, share gameplay clips, or suggest features with other testers.
