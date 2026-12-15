@@ -153,12 +153,14 @@
     <string name="section_virtual_controls">ВИРТУАЛЬНОЕ УПРАВЛЕНИЕ НА ЭКРАНЕ</string>
     <string name="label_show_touch_controls">Показывать сенсорное управление</string>
     <string name="desc_show_touch_controls">Отключите, если используете Bluetooth- или USB-C-геймпад.</string>
-    <string name="label_controller_opacity">Прозрачность элементов управления:</string>
+    <string name="label_controller_opacity">Непрозрачность кнопок</string>
     <string name="section_stability_perf">СТАБИЛЬНОСТЬ И ПРОИЗВОДИТЕЛЬНОСТЬ</string>
     <string name="label_disable_logs">Отключить запись логов на диск (без подтормаживаний)</string>
     <string name="desc_disable_logs">Отключает запись логов и проверку GPU, устраняя зависания.</string>
     <string name="label_fps_counter">Счётчик FPS в реальном времени</string>
-    <string name="desc_fps_counter">Показывает HUD вверху экрана с реальным FPS и временем кадра (мс).</string>
+    <string name="desc_fps_counter">Показывает FPS и среднее время кадра. На паузе видны средний и худший показатели за последние 30 замеров.</string>
+    <string name="session_output_pending">Сейчас %1$s · После перезапуска %2$s · ≤ %3$d FPS</string>
+    <string name="pause_frame_stats">%1$s · Лимит %2$d FPS · За %3$d с\nСреднее %4$.1f FPS · Худший интервал %5$.1f FPS</string>
     <string name="label_fps_opacity">Прозрачность счётчика FPS:</string>
     <string name="section_graphics_vulkan">ГРАФИЧЕСКИЕ НАСТРОЙКИ (VULKAN)</string>
     <string name="label_resolution_scale">Масштаб разрешения:</string>
@@ -186,11 +188,11 @@
         <item>Качество · 1080p (Флагман)</item>
     </string-array>
     <string name="battery_guard">Снижать 1080p → 720p при нагреве батареи выше 42.5 °C</string>
-    <string name="desc_perf_profile">Два оптимизированных профиля: асинхронные шейдеры без фризов, 120 Гц и 0x анизотропия для максимума FPS.</string>
+    <string name="desc_perf_profile">«Баланс» выводит изображение в 720p, а «Качество» — в 1080p. В обоих профилях используются асинхронные шейдеры и лёгкая фильтрация.</string>
     <string name="label_fps_limit">Лимит FPS и термозащита:</string>
-    <string name="desc_fps_limit">Авто держит до 60 FPS без искусственных пауз и включает нативные 30 FPS только при сильном нагреве.</string>
+    <string name="desc_fps_limit">Авто стремится к 60 FPS, снижает до 40 при длительной нагрузке или умеренном нагреве и до 30 при сильном нагреве. При 90 Гц цель — 45 FPS.</string>
     <string-array name="fps_limit_options">
-        <item>Авто · До 60 FPS (Рекомендуется)</item>
+        <item>Авто · До 60 FPS</item>
         <item>Стабильно · 45 FPS</item>
         <item>Фикс · 40 FPS (120 Гц)</item>
         <item>Максимум · 60 FPS (Без снижения)</item>
@@ -211,4 +213,79 @@
     <string name="tab_graphics">Графика</string>
     <string name="tab_controls">Управление</string>
     <string name="tab_storage">Файлы</string>
+    <string name="btn_resume_game">ПРОДОЛЖИТЬ ИГРУ</string>
+    <string name="status_game_paused_in_bg">Игра приостановлена · Нажмите, чтобы продолжить</string>
+    <string name="select_source_title">Выберите источник игры</string>
+    <string name="select_source_folder">📁 Распакованная папка с default.xex</string>
+    <string name="select_source_iso">💿 Образ диска Xbox 360 (.iso)</string>
+    <string name="folder_linked_success">Папка подключена — %1$s</string>
+    <string name="folder_missing_xex">В выбранной папке нет файла default.xex</string>
+    <string name="select_folder_toast">Выберите папку, содержащую default.xex</string>
+    <string name="driver_desc_turnip_active">Turnip AdrenoTools (%1$s)%2$s [АКТИВЕН]</string>
+    <string name="driver_desc_turnip_missing">Turnip включён, но ZIP-архив драйвера не установлен</string>
+    <string name="driver_desc_system">Qualcomm OEM (системный драйвер Vulkan)</string>
+    <string name="driver_warn_a7xx_on_a6xx">\u0020⚠️ Драйвер A7xx на графическом процессоре A6xx!</string>
+    <string name="section_perf_profile">ПРОИЗВОДИТЕЛЬНОСТЬ И ЯЗЫК</string>
+    <string name="label_perf_profile">Профиль производительности</string>
+    <string name="label_game_language">Язык игры</string>
+    <string name="desc_game_language">Задаёт язык Xbox 360 для игры.</string>
+    <string name="label_aspect_ratio">Соотношение сторон</string>
+    <string name="desc_aspect_ratio">На весь экран — расширенный обзор Hor+ без растяжения. 16:9 сохраняет исходные пропорции.</string>
+    <string name="label_touch_camera_swipe">Управление камерой жестами</string>
+    <string name="desc_touch_camera_swipe">Проведите пальцем по правой части экрана, чтобы повернуть камеру.</string>
+    <string name="label_camera_sensitivity">Чувствительность камеры — %1$d%%</string>
+    <string name="btn_reset_hud_layout">↺ Сбросить расположение кнопок</string>
+    <string name="hud_layout_reset_toast">Размеры и положение элементов сброшены.</string>
+    <string name="hud_btn_pause">☰</string>
+    <string name="hud_btn_edit">✎</string>
+    <string name="hud_btn_hide">👁</string>
+    <string name="hud_btn_show">👁+</string>
+    <string name="hud_lbl_light">ЛЁГКИЙ</string>
+    <string name="hud_lbl_heavy">СИЛЬНЫЙ</string>
+    <string name="hud_lbl_cross">КРЕСТ</string>
+    <string name="hud_lbl_jump">ПРЫЖОК</string>
+    <string name="hud_lbl_block">БЛОК</string>
+    <string name="hud_lbl_magic">МАГИЯ</string>
+    <string name="hud_lbl_grab">ЗАХВАТ</string>
+    <string name="hud_lbl_use">ДЕЙСТВИЕ</string>
+    <string name="hud_lbl_dodge">УКЛОН / КАМЕРА</string>
+    <string name="hud_lbl_move">ДВИЖЕНИЕ</string>
+    <string name="pause_menu_title">DANTE\'S INFERNO</string>
+    <string name="pause_menu_subtitle">Быстрое меню · Игра остаётся в памяти</string>
+    <string name="pause_resume_game">▶ Продолжить игру</string>
+    <string name="pause_send_start">⏸ Пауза / Инвентарь</string>
+    <string name="pause_edit_hud">✎ Настроить положение и размер кнопок</string>
+    <string name="pause_toggle_controls">Скрыть / Показать экранные кнопки</string>
+    <string name="pause_cam_swipe">Управление камерой жестами</string>
+    <string name="pause_cam_sens_fmt">Чувствительность камеры — %1$d%%</string>
+    <string name="pause_go_launcher">🏠 В лаунчер без выхода из игры</string>
+    <string name="pause_exit_game">✕ Закрыть игру</string>
+    <string name="editor_banner_title">НАСТРОЙКА ИНТЕРФЕЙСА</string>
+    <string name="editor_banner_hint">Перетаскивайте кнопки и меняйте размер каждой отдельно</string>
+    <string name="editor_selected_fmt">%1$s  ·  %2$d%%</string>
+    <string name="editor_tap_hint">Перетащите значок</string>
+    <string name="editor_reset_btn">↺ Сброс</string>
+    <string name="editor_done_btn">Сохранить</string>
+    <string name="editor_saved_toast">Расположение элементов сохранено</string>
+    <string name="touch_fps_hud">FPS</string>
+    <string name="touch_hud_pause">Пауза</string>
+    <string name="touch_hud_edit">Редактор</string>
+    <string name="touch_hud_toggle">Показать кнопки</string>
+    <string name="touch_btn_lt">Блок</string>
+    <string name="touch_btn_lb">Магия</string>
+    <string name="touch_btn_rt">Захват</string>
+    <string name="touch_btn_rb">Действие</string>
+    <string name="touch_stick_left">Движение</string>
+    <string name="touch_dpad">Направления</string>
+    <string name="touch_btn_l3">Левое нажатие</string>
+    <string name="touch_btn_select">Назад</string>
+    <string name="touch_btn_start">Инвентарь</string>
+    <string name="touch_btn_r3">Правое нажатие</string>
+    <string name="touch_stick_right">Уклонение и обзор</string>
+    <string name="touch_btn_y">Сильная атака</string>
+    <string name="touch_btn_x">Быстрая атака</string>
+    <string name="touch_btn_b">Крест</string>
+    <string name="touch_btn_a">Прыжок</string>
+    <string name="touch_size">Размер</string>
+    <string name="touch_opacity">Видимость %1$d%%</string>
 </resources>

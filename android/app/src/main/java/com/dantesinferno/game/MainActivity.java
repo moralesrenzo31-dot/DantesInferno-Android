@@ -5,8 +5,13 @@ import android.app.AlertDialog;
 import android.app.GameManager;
 import android.app.GameState;
 import android.content.Context;
+import android.content.BroadcastReceiver;
 import android.content.IntentFilter;
 import android.os.BatteryManager;
+import android.hardware.display.DisplayManager;
+import android.media.AudioManager;
+import android.os.Handler;
+import android.os.Looper;
 import org.libsdl.app.SDLSurface;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -19,6 +24,7 @@ import android.os.PowerManager;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.Display;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
@@ -59,7 +65,14 @@ public class MainActivity extends SDLActivity {
     private Boolean lastAudioPause;
 
     private void setNativePausedAsync(final boolean paused) {
+        mGamePaused = paused;
+        mDisplayHandler.removeCallbacks(mLoadCheck);
+        mCadence.resetWindow();
+        if (!paused && mGameResumed && mConfiguredFpsMode == GamePerformance.FPS_MODE_AUTO) {
+            mDisplayHandler.post(mLoadCheck);
+        }
         applyAndroidGameState(!paused);
+        updateDynamicGpuTurbo(mThermalStatus);
         try {
             sPauseExecutor.execute(() -> {
                 try {
@@ -77,7 +90,7 @@ public class MainActivity extends SDLActivity {
                 GameManager gm = getSystemService(GameManager.class);
                 if (gm != null) {
                     int mode = activeGameplay
-                            ? GameState.MODE_GAMEPLAY_INTERRUPTIBLE
+                            ? GameState.MODE_GAMEPLAY_UNINTERRUPTIBLE
                             : GameState.MODE_NONE;
                     gm.setGameState(new GameState(false, mode));
                 }
@@ -88,11 +101,93 @@ public class MainActivity extends SDLActivity {
     }
 
     private VirtualControllerLayout mVirtualController;
-    private float mPanelRate;
+    private float mRequestedHz;
+    private float mReportedHz;
+    private int mSessionEdge;
+    private final Handler mDisplayHandler = new Handler(Looper.getMainLooper());
+    private DisplayManager mDisplayManager;
+    private final GamePerformance.AutoCadence mCadence = new GamePerformance.AutoCadence();
+    private final Runnable mReadRefresh = () -> {
+        if (mDisplayManager == null || !hasWindowFocus()) return;
+        Display display = getWindow().getDecorView().getDisplay();
+        if (display == null) return;
+        float hz = display.getRefreshRate();
+        if (hz != mReportedHz) {
+            mCadence.resetWindow();
+            mReportedHz = hz;
+            Log.i(TAG, "Display requested=" + mRequestedHz + " Hz, reported=" + hz + " Hz");
+        }
+        applyFpsLimit(currentThermalStatus());
+    };
+    private final DisplayManager.DisplayListener mDisplayListener = new DisplayManager.DisplayListener() {
+        @Override public void onDisplayAdded(int id) {}
+        @Override public void onDisplayRemoved(int id) {}
+        @Override public void onDisplayChanged(int id) {
+            Display display = getWindow().getDecorView().getDisplay();
+            if (display != null && display.getDisplayId() == id) scheduleRefreshCheck();
+        }
+    };
+
+    private void scheduleRefreshCheck() {
+        // Ignore transient mode switches during focus or surface changes.
+        mDisplayHandler.removeCallbacks(mReadRefresh);
+        mDisplayHandler.postDelayed(mReadRefresh, 700L);
+    }
+
+    private float mLastSurfaceRate = Float.NaN;
+    private int mLastSelectedModeFpsConfig = -1;
+    private int mLastSelectedDisplayId = -1;
     private PowerManager mThermalPowerManager;
     private Object mThermalListener;
     private int mConfiguredFpsMode = GamePerformance.FPS_MODE_AUTO;
     private int mLastAppliedFpsCap = -1;
+    private int mThermalStatus;
+    private boolean mGameResumed, mGamePaused;
+    private boolean mPendingLiveSettingsRefresh = false;
+    private boolean mTurnipActive = false;
+    private boolean mTurboConfigured = false;
+    private Boolean mLastAppliedTurbo = null;
+    private boolean mBatteryListening;
+    private final BroadcastReceiver mBatteryMonitor = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (!mGameResumed || mConfiguredFpsMode != GamePerformance.FPS_MODE_AUTO ||
+                    !Intent.ACTION_BATTERY_CHANGED.equals(intent.getAction())) return;
+            mCadence.batterySample(intent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1));
+            if (!mGamePaused) applyFpsLimit(mThermalStatus);
+        }
+    };
+
+    private void watchBatteryForAuto() {
+        if (mBatteryListening || mConfiguredFpsMode != GamePerformance.FPS_MODE_AUTO) return;
+        try {
+            IntentFilter updates = new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(mBatteryMonitor, updates, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                registerReceiver(mBatteryMonitor, updates);
+            }
+            mBatteryListening = true;
+        } catch (SecurityException ex) {
+            Log.w(TAG, "Battery reports unavailable, using thermal status", ex);
+        }
+    }
+    private final Runnable mLoadCheck = new Runnable() {
+        @Override public void run() {
+            if (!mGameResumed || mGamePaused || mConfiguredFpsMode != GamePerformance.FPS_MODE_AUTO) return;
+            if (GamePerformance.effectiveFpsLimit(mConfiguredFpsMode, mThermalStatus, mReportedHz) == 60) {
+                mCadence.sample(android.os.SystemClock.elapsedRealtime(),
+                        nativeGetGuestFrameCount(), nativeGetFastFrames());
+                applyFpsLimit(mThermalStatus);
+            } else {
+                mCadence.resetWindow();
+            }
+            mDisplayHandler.postDelayed(this, 2000L);
+        }
+    };
+
+    static int activeSessionEdge() {
+        return isSessionActive() ? sActiveSession.mSessionEdge : -1;
+    }
 
     public static boolean isSessionActive() {
         return sActiveSession != null && !sActiveSession.isFinishing() && !sActiveSession.isDestroyed();
@@ -103,10 +198,16 @@ public class MainActivity extends SDLActivity {
     public static native void setConfigDirEnv(String path);
     public static native void nativeOnIsoPicked(String path);
     public static native void nativeSetDriverConfig(String driverDir, String driverName, String hookLibDir, boolean useTurnip, boolean enableTurbo, boolean disableDebug, boolean a6xxCompat);
+    public static native void nativeSetGpuTurbo(boolean enable);
     public static native void nativeSetGraphicsConfig(int resScale, boolean vsync, String presentEffect, boolean asyncShaders, int pipelineThreads, int presentMode, int anisotropic);
     public static native void nativeSetExtendedConfig(int perfProfile, int userLanguage, double ultrawideAspect, boolean fifoRelaxed, int fpsLimit);
     public static native void nativeSetFpsLimit(int fpsLimit);
     public static native void nativeSetPaused(boolean paused);
+    public static native void nativeOnSurfaceDestroyedSync();
+    public static native void nativeOnSurfaceReady();
+    public static native void nativeApplyLiveSettings(String presentEffect, int anisotropic, double ultrawideAspect);
+    public static native long nativeGetGuestFrameCount();
+    public static native long nativeGetFastFrames();
     public static native float nativeGetEngineFps();
     public static native float nativeGetEngineFrametime();
 
@@ -149,10 +250,12 @@ public class MainActivity extends SDLActivity {
         }
         // Apply saved options before creating the SDL surface.
         GameConfigManager.ensureDriverPreferencesMigrated(this);
+        mConfiguredFpsMode = GameConfigManager.getFpsLimitIdx(this);
         selectDisplayMode();
 
         super.onCreate(savedInstanceState);
         sActiveSession = this;
+        setVolumeControlStream(AudioManager.STREAM_MUSIC);
 
         // Force landscape sensor orientation
         setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
@@ -195,7 +298,6 @@ public class MainActivity extends SDLActivity {
     }
 
     private void initDriverConfiguration() {
-        GameConfigManager.ensureDriverPreferencesMigrated(this);
         File customDriverDir = GameConfigManager.getCustomDriverDir(this);
         String hookLibDir = getApplicationInfo().nativeLibraryDir;
         SharedPreferences prefs = getSharedPreferences(PREF_NAME, MODE_PRIVATE);
@@ -229,7 +331,10 @@ public class MainActivity extends SDLActivity {
         }
 
         if (useTurnip && hasCustomDriver) {
-            Log.i(TAG, "Configuring AdrenoTools Turnip driver: dir=" + customDriverDir.getAbsolutePath() + ", name=" + driverName + ", a6xxCompat=" + a6xxCompat);
+            Log.i(TAG, "Configuring AdrenoTools Turnip driver: dir=" + customDriverDir.getAbsolutePath() + ", name=" + driverName + ", turbo=" + turbo + ", a6xxCompat=" + a6xxCompat);
+            mTurnipActive = true;
+            mTurboConfigured = turbo;
+            mLastAppliedTurbo = turbo;
             GameConfigManager.markTurnipLaunchInProgress(this, true);
             nativeSetDriverConfig(customDriverDir.getAbsolutePath(), driverName, hookLibDir, true, turbo, disableDebug, a6xxCompat);
 
@@ -246,6 +351,9 @@ public class MainActivity extends SDLActivity {
             }
         } else {
             Log.i(TAG, "Configuring System Vulkan driver");
+            mTurnipActive = false;
+            mTurboConfigured = false;
+            mLastAppliedTurbo = false;
             GameConfigManager.markTurnipLaunchInProgress(this, false);
             nativeSetDriverConfig("", "", hookLibDir, false, false, disableDebug, false);
         }
@@ -281,18 +389,42 @@ public class MainActivity extends SDLActivity {
             ultrawideAspect = (physicalAspect > 1.79) ? physicalAspect : 2.15;
         }
         boolean fifoRelaxed = (presentMode == 0);
-        mConfiguredFpsMode = GameConfigManager.getFpsLimitIdx(this);
-        int initialThermalStatus = PowerManager.THERMAL_STATUS_NONE;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            PowerManager pm = getSystemService(PowerManager.class);
-            if (pm != null) {
-                initialThermalStatus = pm.getCurrentThermalStatus();
-            }
-        }
-        int initialFpsCap = GamePerformance.effectiveFpsLimit(mConfiguredFpsMode, initialThermalStatus);
+        int initialThermalStatus = currentThermalStatus();
+        mThermalStatus = initialThermalStatus;
+        int initialFpsCap = mCadence.target(mConfiguredFpsMode, initialThermalStatus, mReportedHz);
         mLastAppliedFpsCap = initialFpsCap;
-        Log.i(TAG, "ThermalGuard initial: mode=" + mConfiguredFpsMode + ", thermal=" + initialThermalStatus + " -> cap=" + initialFpsCap + " FPS");
+        Log.i(TAG, "ThermalGuard initial: mode=" + mConfiguredFpsMode + ", thermal=" + initialThermalStatus
+                + ", requested=" + mRequestedHz + " Hz, reported=" + mReportedHz + " Hz -> cap=" + initialFpsCap + " FPS");
         nativeSetExtendedConfig(perfProfile, userLanguage, ultrawideAspect, fifoRelaxed, initialFpsCap);
+    }
+
+    private int currentThermalStatus() {
+        PowerManager power = getSystemService(PowerManager.class);
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && power != null
+                ? power.getCurrentThermalStatus() : PowerManager.THERMAL_STATUS_NONE;
+    }
+
+    private void updateDynamicGpuTurbo(int thermalStatus) {
+        if (!mTurnipActive || !mTurboConfigured) return;
+        boolean wantTurbo = !mGamePaused
+                && (thermalStatus < PowerManager.THERMAL_STATUS_SEVERE)
+                && !mCadence.isHot();
+        if (mLastAppliedTurbo != null && mLastAppliedTurbo == wantTurbo) return;
+        try {
+            nativeSetGpuTurbo(wantTurbo);
+            mLastAppliedTurbo = wantTurbo;
+        } catch (Throwable ignored) {}
+    }
+
+    private void applyFpsLimit(int thermalStatus) {
+        if (mThermalStatus != thermalStatus) mCadence.resetWindow();
+        mThermalStatus = thermalStatus;
+        updateDynamicGpuTurbo(thermalStatus);
+        int cap = mCadence.target(mConfiguredFpsMode, thermalStatus, mReportedHz);
+        if (mLastAppliedFpsCap < 0 || cap == mLastAppliedFpsCap) return;
+        nativeSetFpsLimit(cap);
+        mLastAppliedFpsCap = cap;
+        Log.i(TAG, "FPS limit: " + cap + ", thermal status: " + thermalStatus);
     }
 
     private void registerThermalGuard() {
@@ -300,18 +432,7 @@ public class MainActivity extends SDLActivity {
         try {
             mThermalPowerManager = getSystemService(PowerManager.class);
             if (mThermalPowerManager == null) return;
-            PowerManager.OnThermalStatusChangedListener listener = status -> {
-                int newCap = GamePerformance.effectiveFpsLimit(mConfiguredFpsMode, status);
-                if (newCap != mLastAppliedFpsCap) {
-                    mLastAppliedFpsCap = newCap;
-                    Log.i(TAG, "ThermalGuard transition: status=" + status + ", mode=" + mConfiguredFpsMode + " -> cap=" + newCap + " FPS");
-                    try {
-                        nativeSetFpsLimit(newCap);
-                    } catch (Throwable t) {
-                        Log.w(TAG, "nativeSetFpsLimit failed: " + t.getMessage());
-                    }
-                }
-            };
+            PowerManager.OnThermalStatusChangedListener listener = this::applyFpsLimit;
             mThermalListener = listener;
             mThermalPowerManager.addThermalStatusListener(listener);
         } catch (Throwable t) {
@@ -331,12 +452,51 @@ public class MainActivity extends SDLActivity {
 
 
     @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event != null) {
+            int keyCode = event.getKeyCode();
+            if (keyCode == KeyEvent.KEYCODE_VOLUME_UP ||
+                    keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
+                    keyCode == KeyEvent.KEYCODE_VOLUME_MUTE) {
+                if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                    try {
+                        AudioManager am = getSystemService(AudioManager.class);
+                        if (am != null) {
+                            if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+                                am.adjustStreamVolume(AudioManager.STREAM_MUSIC,
+                                        AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI);
+                            } else if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+                                am.adjustStreamVolume(AudioManager.STREAM_MUSIC,
+                                        AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI);
+                            } else if (event.getRepeatCount() == 0) {
+                                am.adjustStreamVolume(AudioManager.STREAM_MUSIC,
+                                        AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI);
+                            }
+                        }
+                    } catch (Throwable ignored) {}
+                }
+                return true;
+            }
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (hasFocus) {
-            applyImmersiveStickyMode();
+        if (!hasFocus) {
+            if (mVirtualController != null) {
+                mVirtualController.releaseAllInputs();
+            }
+            return;
+        }
+        applyImmersiveStickyMode();
+        // Avoid thrashing display mode & Surface.setFrameRate on transient overlays
+        // (such as HyperOS volume slider or notification shade) when already configured.
+        if (mRequestedHz <= 0f || Float.isNaN(mLastSurfaceRate)) {
             selectDisplayMode();
             applySurfaceFrameRate();
+            scheduleRefreshCheck();
         }
     }
 
@@ -348,8 +508,10 @@ public class MainActivity extends SDLActivity {
                     // Match the panel refresh rate (never pass 30.0f or FIXED_SOURCE, which
                     // causes SurfaceFlinger 30 Hz dequeue stalls and HyperOS PowerHAL/ADPF
                     // 30 FPS downclocking).
-                    float surfaceRate = mPanelRate;
+                    float surfaceRate = mRequestedHz;
+                    if (surfaceRate == mLastSurfaceRate) return;
                     s.setFrameRate(surfaceRate, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT);
+                    mLastSurfaceRate = surfaceRate;
                     Log.i(TAG, "applySurfaceFrameRate: surface.setFrameRate(" + surfaceRate + " Hz, DEFAULT)");
                 }
             } catch (Throwable t) {
@@ -361,10 +523,46 @@ public class MainActivity extends SDLActivity {
     @Override
     protected SDLSurface createSDLSurface(Context context) {
         final int outputEdge = selectOutputEdge(context);
+        mSessionEdge = outputEdge;
         Log.i(TAG, "Fixed output short edge for session: " + outputEdge);
         SDLSurface surface = new SDLSurface(context) {
             private int mLastFixedW = -1;
             private int mLastFixedH = -1;
+
+            @Override
+            public void surfaceCreated(android.view.SurfaceHolder holder) {
+                // Reapply fixed session edge BEFORE super.surfaceCreated() notifies SDL/Vulkan
+                // so HyperOS Android 15 BLAST never triggers a double swapchain recreation race.
+                android.graphics.Rect frame = holder.getSurfaceFrame();
+                if (mLastFixedW > 0 && mLastFixedH > 0 &&
+                        (frame.width() != mLastFixedW || frame.height() != mLastFixedH)) {
+                    holder.setFixedSize(mLastFixedW, mLastFixedH);
+                }
+                super.surfaceCreated(holder);
+                mLastSurfaceRate = Float.NaN;
+                if (hasWindowFocus()) applySurfaceFrameRate();
+            }
+
+            @Override
+            public void surfaceChanged(android.view.SurfaceHolder holder, int format, int width, int height) {
+                super.surfaceChanged(holder, format, width, height);
+                if (mIsSurfaceReady) {
+                    try {
+                        nativeOnSurfaceReady();
+                    } catch (Throwable ignored) {}
+                }
+            }
+
+            @Override
+            public void surfaceDestroyed(android.view.SurfaceHolder holder) {
+                // Synchronously detach VulkanPresenter's VkSwapchainKHR/VkSurfaceKHR BEFORE
+                // SDL/Android releases the ANativeWindow, preventing permanent SURFACE_LOST freeze
+                // when returning from TitleActivity / SettingsActivity.
+                try {
+                    nativeOnSurfaceDestroyedSync();
+                } catch (Throwable ignored) {}
+                super.surfaceDestroyed(holder);
+            }
 
             @Override
             protected void onSizeChanged(int w, int h, int oldW, int oldH) {
@@ -443,7 +641,6 @@ public class MainActivity extends SDLActivity {
     }
 
     private void selectDisplayMode() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return;
         try {
             Display display;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -455,19 +652,31 @@ public class MainActivity extends SDLActivity {
             }
             if (display == null) return;
 
+            int displayId = display.getDisplayId();
+            if (mLastSelectedDisplayId == displayId && mLastSelectedModeFpsConfig == mConfiguredFpsMode
+                    && mRequestedHz > 0f) {
+                return;
+            }
+
             Display.Mode current = display.getMode();
             if (current == null) return;
 
             Display.Mode[] modes = display.getSupportedModes();
             if (modes == null) return;
 
-            float desiredRate = GamePerformance.preferredDisplayRefreshHz(GameConfigManager.getFpsLimitIdx(this));
+            float desiredRate = GamePerformance.preferredDisplayRefreshHz(mConfiguredFpsMode);
             Display.Mode bestMode = findClosestDisplayMode(modes, current, desiredRate);
+            if (bestMode == null && mConfiguredFpsMode == GamePerformance.FPS_MODE_45) {
+                bestMode = findClosestDisplayMode(modes, current, 120f);
+            }
             if (bestMode == null && desiredRate > 65.0f) {
                 bestMode = findClosestDisplayMode(modes, current, 60.0f);
             }
 
-            mPanelRate = bestMode == null ? 0f : bestMode.getRefreshRate();
+            mReportedHz = display.getRefreshRate();
+            mRequestedHz = bestMode == null ? current.getRefreshRate() : bestMode.getRefreshRate();
+            mLastSelectedDisplayId = displayId;
+            mLastSelectedModeFpsConfig = mConfiguredFpsMode;
             if (bestMode != null) {
                 WindowManager.LayoutParams params = getWindow().getAttributes();
                 if (params.preferredDisplayModeId == bestMode.getModeId()) {
@@ -476,7 +685,7 @@ public class MainActivity extends SDLActivity {
                 params.preferredDisplayModeId = bestMode.getModeId();
                 params.preferredRefreshRate = bestMode.getRefreshRate();
                 getWindow().setAttributes(params);
-                Log.i(TAG, "Display pinned to " + bestMode.getRefreshRate() + " Hz mode (id=" + bestMode.getModeId() + ")");
+                Log.i(TAG, "Display request: " + bestMode.getRefreshRate() + " Hz mode (id=" + bestMode.getModeId() + ")");
             }
         } catch (Throwable t) {
             Log.w(TAG, "selectDisplayMode failed: " + t.getMessage());
@@ -484,7 +693,6 @@ public class MainActivity extends SDLActivity {
     }
 
     private static Display.Mode findClosestDisplayMode(Display.Mode[] modes, Display.Mode current, float targetHz) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return null;
         Display.Mode best = null;
         float closest = 2.0f;
         for (Display.Mode mode : modes) {
@@ -499,48 +707,107 @@ public class MainActivity extends SDLActivity {
     }
 
     private void setupVirtualController() {
-        if (mLayout != null) {
-            runOnUiThread(() -> {
-                if (mVirtualController == null) {
-                    mVirtualController = new VirtualControllerLayout(this);
-                    mVirtualController.setHostCallback(new VirtualControllerLayout.HostCallback() {
-                        @Override
-                        public void onPauseStateChanged(boolean paused) {
-                            if (mVirtualController != null) {
-                                mVirtualController.setFpsPollingActive(!paused);
-                            }
-                            setNativePausedAsync(paused);
-                        }
+        if (mLayout == null) return;
+        Runnable attach = () -> {
+            if (mVirtualController == null) {
+                mVirtualController = new VirtualControllerLayout(this);
+                mVirtualController.setHostCallback(new VirtualControllerLayout.HostCallback() {
+                    @Override
+                    public int sessionEdge() { return mSessionEdge; }
+                    @Override public int sessionCap() { return mLastAppliedFpsCap; }
 
-                        @Override
-                        public void onReturnToLauncherRequested() {
-                            Intent intent = new Intent(MainActivity.this, TitleActivity.class);
-                            intent.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
-                            startActivity(intent);
+                    @Override
+                    public void onPauseStateChanged(boolean paused) {
+                        if (mVirtualController != null) {
+                            mVirtualController.setFpsPollingActive(!paused);
                         }
+                        setNativePausedAsync(paused);
+                    }
 
-                        @Override
-                        public void onExitGameRequested() {
-                            sActiveSession = null;
-                            finish();
-                        }
-                    });
-                    android.widget.RelativeLayout.LayoutParams lp = new android.widget.RelativeLayout.LayoutParams(
-                        android.widget.RelativeLayout.LayoutParams.MATCH_PARENT,
-                        android.widget.RelativeLayout.LayoutParams.MATCH_PARENT
-                    );
-                    mLayout.addView(mVirtualController, lp);
-                    Log.i(TAG, "Custom Dante's Inferno HUD attached successfully");
-                } else {
-                    mVirtualController.refreshPreferences();
-                }
-            });
+                    @Override
+                    public void onReturnToLauncherRequested() {
+                        mPendingLiveSettingsRefresh = true;
+                        Intent intent = new Intent(MainActivity.this, TitleActivity.class);
+                        intent.addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+                        startActivity(intent);
+                    }
+
+                    @Override
+                    public void onExitGameRequested() {
+                        sActiveSession = null;
+                        finish();
+                    }
+                });
+                android.widget.RelativeLayout.LayoutParams lp = new android.widget.RelativeLayout.LayoutParams(
+                    android.widget.RelativeLayout.LayoutParams.MATCH_PARENT,
+                    android.widget.RelativeLayout.LayoutParams.MATCH_PARENT
+                );
+                mLayout.addView(mVirtualController, lp);
+                Log.i(TAG, "Custom Dante's Inferno HUD attached successfully");
+            } else {
+                mVirtualController.refreshPreferences();
+            }
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            attach.run();
+        } else {
+            runOnUiThread(attach);
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        // Coming back via FLAG_ACTIVITY_REORDER_TO_FRONT from TitleActivity: ensure surface reattaches.
+        if (mSurface != null && mSurface.getHolder() != null && mSurface.getHolder().getSurface() != null
+                && mSurface.getHolder().getSurface().isValid()) {
+            try {
+                nativeOnSurfaceReady();
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private void applyLiveSettingsFromPrefs() {
+        try {
+            GameConfigManager.saveTomlConfig(this);
+            String effect = GameConfigManager.getPresentEffectString(this);
+            int aniso = GameConfigManager.getAnisotropicValue(this);
+            double ultrawideAspect = 0.0;
+            if (GameConfigManager.getAspectRatioIdx(this) == 0) {
+                android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
+                getWindowManager().getDefaultDisplay().getRealMetrics(dm);
+                double w = Math.max(dm.widthPixels, dm.heightPixels);
+                double h = Math.max(1.0, Math.min(dm.widthPixels, dm.heightPixels));
+                double physicalAspect = w / h;
+                ultrawideAspect = (physicalAspect > 1.79) ? physicalAspect : 2.15;
+            }
+            nativeApplyLiveSettings(effect, aniso, ultrawideAspect);
+        } catch (Throwable t) {
+            Log.w(TAG, "applyLiveSettingsFromPrefs skipped: " + t.getMessage());
         }
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        mGameResumed = true;
+        mConfiguredFpsMode = GameConfigManager.getFpsLimitIdx(this);
+        mLastSelectedDisplayId = -1;
+        mLastSurfaceRate = Float.NaN;
+        watchBatteryForAuto();
+        selectDisplayMode();
+        applySurfaceFrameRate();
+        if (mPendingLiveSettingsRefresh) {
+            mPendingLiveSettingsRefresh = false;
+            applyLiveSettingsFromPrefs();
+        }
+        applyFpsLimit(currentThermalStatus());
+        if (mDisplayManager == null) {
+            mDisplayManager = getSystemService(DisplayManager.class);
+            if (mDisplayManager != null) mDisplayManager.registerDisplayListener(mDisplayListener, mDisplayHandler);
+        }
+        scheduleRefreshCheck();
         boolean paused = mVirtualController != null && mVirtualController.isPauseOverlayOpen();
         if (mVirtualController != null) {
             mVirtualController.refreshPreferences();
@@ -551,7 +818,18 @@ public class MainActivity extends SDLActivity {
 
     @Override
     protected void onPause() {
+        mGameResumed = false;
+        if (mBatteryListening) {
+            unregisterReceiver(mBatteryMonitor);
+            mBatteryListening = false;
+        }
+        if (mDisplayManager != null) {
+            mDisplayManager.unregisterDisplayListener(mDisplayListener);
+            mDisplayManager = null;
+        }
+        mDisplayHandler.removeCallbacks(mReadRefresh);
         if (mVirtualController != null) {
+            mVirtualController.releaseAllInputs();
             mVirtualController.setFpsPollingActive(false);
         }
         setNativePausedAsync(true);

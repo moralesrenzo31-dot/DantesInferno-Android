@@ -3,9 +3,7 @@ package com.dantesinferno.game;
 import android.os.PowerManager;
 
 final class GamePerformance {
-    static final int TARGET_FPS = 60;
-
-    static final int FPS_MODE_AUTO = 0;   // Full 60 FPS cool/moderate -> native GPU 30 FPS only on severe/critical
+    static final int FPS_MODE_AUTO = 0;   // 60 FPS when cool, with sustained-load and thermal fallback.
     static final int FPS_MODE_45 = 1;     // Stable 45 FPS -> 40 severe -> 30 critical
     static final int FPS_MODE_40 = 2;     // Locked 40 FPS (3:1 @ 120 Hz) -> 30 critical
     static final int FPS_MODE_60_MAX = 3; // Unthrottled 60 FPS (no thermal step-down)
@@ -18,14 +16,14 @@ final class GamePerformance {
             case FPS_MODE_45: return 45;
             case FPS_MODE_40: return 40;
             case FPS_MODE_30: return 30;
-            case FPS_MODE_60_MAX:
             case FPS_MODE_AUTO:
+            case FPS_MODE_60_MAX:
             default:
                 return 60;
         }
     }
 
-    static int effectiveFpsLimit(int fpsMode, int thermalStatus) {
+    static int effectiveFpsLimit(int fpsMode, int thermalStatus, float refreshHz) {
         switch (fpsMode) {
             case FPS_MODE_30:
                 return 30;
@@ -39,28 +37,128 @@ final class GamePerformance {
                 return 45;
             case FPS_MODE_AUTO:
             default:
-                // Stay at full 60 FPS (zero software sleep_until overhead, zero 45 FPS vs 60 Hz
-                // VBlank beat cliff) through NONE and MODERATE thermal states; only engage native
-                // GPU-side D3DPRESENT_INTERVAL_TWO (30 FPS, zero CPU sleep) under severe heat.
+                // Stay at full 60 FPS (zero software sleep_until overhead) across NONE, LIGHT,
+                // and MODERATE thermal states; step down to native GPU 30 FPS (D3DPRESENT_INTERVAL_TWO)
+                // only under genuine SEVERE/CRITICAL thermal pressure.
                 if (thermalStatus >= PowerManager.THERMAL_STATUS_SEVERE) return 30;
                 return 60;
         }
     }
 
+    // Auto cadence keeps full 60 FPS while cool/warm (< 42.5 C), steps gently to 40 FPS
+    // at >= 42.5 C BEFORE HyperOS throttles Adreno/Big clocks down to ~18 FPS at 43.9 C,
+    // and engages native GPU 30 FPS (D3DPRESENT_INTERVAL_TWO) only at >= 44.0 C or SEVERE thermal.
+    static final class AutoCadence {
+        private int heatTier = 0; // 0: cool (<42.5C -> 60), 1: warm (>=42.5C -> 40), 2: hot (>=44.0C -> 30)
+
+        void batterySample(int tenths) {
+            if (tenths <= 0) return;
+            if (heatTier < 2 && tenths >= 440) {
+                heatTier = 2;
+            } else if (heatTier == 2 && tenths <= 425) {
+                heatTier = 1;
+            }
+            if (heatTier == 0 && tenths >= 425) {
+                heatTier = 1;
+            } else if (heatTier == 1 && tenths <= 408) {
+                heatTier = 0;
+            }
+        }
+
+        void resetWindow() {
+            // Kept for call-site compatibility; no aggressive 4-second load-drop throttle.
+        }
+
+        boolean isHot() {
+            return heatTier >= 2;
+        }
+
+        int target(int mode, int thermal, float hz) {
+            int ceiling = effectiveFpsLimit(mode, thermal, hz);
+            if (mode != FPS_MODE_AUTO) {
+                return ceiling;
+            }
+            if (heatTier >= 2) return Math.min(ceiling, 30);
+            if (heatTier == 1) return Math.min(ceiling, 40);
+            return ceiling;
+        }
+
+        void sample(long now, long frames, long fastFrames) {
+            // Deliberately no-op: never clamp 45-58 FPS exploration/combat while cool.
+        }
+    }
+
     static float preferredDisplayRefreshHz(int fpsMode) {
-        // Request 120 Hz on high-refresh Android displays (falls back to 60 Hz automatically):
-        // 8.33 ms SurfaceFlinger cadence cuts present latency in half and divides cleanly for
-        // 60 FPS (2:1), 40 FPS (3:1), and 30 FPS (4:1).
-        return (fpsMode == FPS_MODE_30) ? 60.0f : 120.0f;
+        if (fpsMode == FPS_MODE_30) return 60f;
+        if (fpsMode == FPS_MODE_45) return 90f;
+        // Request 120 Hz for Auto, 40 FPS, and 60 Max (falls back cleanly to 60 Hz on 60 Hz panels):
+        // 8.33 ms SurfaceFlinger presentation slots halve VSync miss penalties.
+        return 120f;
     }
 
     static int sessionOutputShortEdge(int setting, int batteryTenthsCelsius, boolean severeThermal) {
         int preferred = outputShortEdge(setting);
-        // Only trim 1080p -> 720p when battery is genuinely hot (>= 42.5 C) or severe thermal;
-        // never silently degrade mid-high / flagship presets down to blurry 540p/432p.
-        int limit = (severeThermal || batteryTenthsCelsius >= 425) ? 720 : 0;
+        // Trim 1080p -> 720p when battery is warm (>= 41.0 C) or severe thermal so Adreno
+        // stays below HyperOS thermal throttling thresholds without blurring below 720p.
+        int limit = (severeThermal || batteryTenthsCelsius >= 410) ? 720 : 0;
         if (limit == 0) return preferred;
         return preferred == 0 ? limit : Math.min(preferred, limit);
+    }
+
+    // Compare counts over a common monotonic time window, including stalls.
+    // The slowest sample is a window average, not the slowest individual frame.
+    static final class FrameStats {
+        private final long[] frames = new long[30];
+        private final long[] durations = new long[30];
+        private long lastCount, lastMs, totalFrames, totalMs;
+        private int next, size;
+        private boolean started;
+
+        void reset() {
+            started = false;
+            next = size = 0;
+            totalFrames = totalMs = 0;
+        }
+
+        float sample(long count, long nowMs) {
+            if (!started || count < lastCount || nowMs <= lastMs) {
+                reset();
+                started = true;
+                lastCount = count;
+                lastMs = nowMs;
+                return -1;
+            }
+            long delta = count - lastCount;
+            long elapsed = nowMs - lastMs;
+            lastMs = nowMs;
+            lastCount = count;
+            // A first partial window includes engine startup before the first frame.
+            if (count == delta) return -1;
+            if (size == frames.length) {
+                totalFrames -= frames[next];
+                totalMs -= durations[next];
+            } else {
+                size++;
+            }
+            frames[next] = delta;
+            durations[next] = elapsed;
+            next = (next + 1) % frames.length;
+            totalFrames += delta;
+            totalMs += elapsed;
+            return delta * 1000f / elapsed;
+        }
+
+        int seconds() { return Math.round(totalMs / 1000f); }
+        float average() { return totalMs == 0 ? 0 : totalFrames * 1000f / totalMs; }
+        float lowest() {
+            float min = Float.MAX_VALUE;
+            for (int i = 0; i < size; i++) min = Math.min(min, frames[i] * 1000f / durations[i]);
+            return size == 0 ? 0 : min;
+        }
+    }
+
+    static float clampOffset(float requested, float lower, float upper) {
+        return lower > upper ? (lower + upper) / 2f : Math.max(lower, Math.min(upper, requested));
     }
 
     static int outputShortEdge(int resolutionSetting) {

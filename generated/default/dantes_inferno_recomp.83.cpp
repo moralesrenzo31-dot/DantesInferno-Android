@@ -30087,8 +30087,17 @@ DEFINE_REX_FUNC(sub_826D3230) {
 	return;
 }
 
+#if defined(__ANDROID__)
+namespace dantes {
+void ObserveAudioCallbackEnter() noexcept;
+}  // namespace dantes
+#endif
+
 DEFINE_REX_FUNC(sub_826D32F8) {
 	REX_FUNC_PROLOGUE();
+#if defined(__ANDROID__)
+	dantes::ObserveAudioCallbackEnter();
+#endif
 	PPCRegister temp{};
 	uint32_t ea{};
 	// mflr r12

@@ -31067,8 +31067,17 @@ DEFINE_REX_FUNC(sub_826D3698) {
 	return;
 }
 
+#if defined(__ANDROID__)
+namespace dantes {
+bool FastRwAudioSvfFilter(uint32_t param_ea, uint8_t* base) noexcept;
+}  // namespace dantes
+#endif
+
 DEFINE_REX_FUNC(sub_826DCEF0) {
 	REX_FUNC_PROLOGUE();
+#if defined(__ANDROID__)
+	if (dantes::FastRwAudioSvfFilter(ctx.r3.u32, base)) return;
+#endif
 	PPCRegister temp{};
 	// lwz r10,28(r3)
 	ctx.r10.u64 = REX_LOAD_U32(ctx.r3.u32 + 28);

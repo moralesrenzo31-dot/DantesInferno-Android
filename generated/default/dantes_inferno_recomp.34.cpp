@@ -29242,8 +29242,17 @@ loc_826D34AC:
 	return;
 }
 
+#if defined(__ANDROID__)
+namespace dantes {
+bool FastRwAudioSvfFilterGeneral(uint32_t param_ea, uint8_t* base) noexcept;
+}  // namespace dantes
+#endif
+
 DEFINE_REX_FUNC(sub_826DCD58) {
 	REX_FUNC_PROLOGUE();
+#if defined(__ANDROID__)
+	if (dantes::FastRwAudioSvfFilterGeneral(ctx.r3.u32, base)) return;
+#endif
 	PPCRegister temp{};
 	// mflr r12
 	ctx.r12.u64 = ctx.lr;

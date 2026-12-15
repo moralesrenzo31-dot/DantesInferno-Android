@@ -30,17 +30,16 @@ Diferente de emuladores tradicionais ou JIT, a recompilação estática traduz p
 
 ---
 
-## ✨ Novidades da `v1.0.18`
+## ✨ Novidades da `v1.0.28`
 
-### 🚀 Otimizações Profundas de Desempenho
-- **Android ADPF nativo (`APerformanceHintSession`) + `GameManager.setGameState`**: registra as threads críticas (`Presentation`, `GPU Commands`, `Main XThread`, `SDLThread`) no PowerHAL do Android para liberar os clocks dos núcleos Big/Prime durante combates pesados.
-- **Sincronização direta CPU↔GPU via `futex` (~5 µs)**: substitui sleeps cegos por temporizador entre `Presentation` e `GPU Commands` por despertar imediato via `FUTEX_WAIT_PRIVATE`/`FUTEX_WAKE_PRIVATE`.
-- **Correções no pipeline Vulkan Xenos**:
-  - `clear_memory_page_state = false` — mantém páginas estáticas válidas na memória compartilhada da GPU entre quadros (com write-watches ARM64 `ESR_EL1` ativos).
-  - `vulkan_submit_on_primary_buffer_end = false` — agrupa envios Vulkan por quadro, evitando flushes de GMEM no meio do frame em GPUs Adreno.
-  - Supressão de recriação contínua do swapchain (`VK_SUBOPTIMAL_KHR`) em modo paisagem no Android.
-  - `VkPipelineCache` persistente em disco + compilação assíncrona de shaders desacoplada nos núcleos LITTLE (`0..3`) sem travamentos nem descarte de quadros.
-- **`RexTimerQueue` orientado a eventos** e **áudio OpenSL ES `512` frames sem cortes** (`RwAudioCore Dac` isolado nos núcleos `0..5`).
+### 🚀 Otimizações Profundas de Motor, GPU Vulkan e Áudio
+- **`VkCmdBatcher` v2 para Adreno TBDR + Timestamps de GPU**: agrupa `VkRenderPass` divididos por binds de computação e uploads de texturas com controle rigoroso de hazards, reduzindo flushes de GMEM em GPUs Adreno e medindo o tempo real de GPU por quadro (`VK_QUERY_TYPE_TIMESTAMP`).
+- **Aceleração ARM64 Nativa de Todo o `RwAudioCore Dac`**: substitui os 12 kernels DSP de áudio mais pesados (mixers PCM16/F32 e filtros Chamberlin SVF) por rotas nativas AArch64 FMA, combinado com reserva de `48` blocos (~256 ms) e áudio OpenSL ES `512` frames estável em combates e cutscenes.
+- **Android ADPF nativo + sincronização `futex` + Tela Cheia**: mantém clocks Big/Prime ativos, elimina esperas cegas CPU↔GPU, tela cheia sem bordas pretas (`present_safe_area = 100`), `VkPipelineCache` persistente e shaders assíncronos nos núcleos LITTLE.
+
+### 🛡️ Correções de Estabilidade e Botões de Volume
+- **Sem congelamento ao alternar de app ou voltar do launcher**: usa mute suave com fade (`SetAudioUserMuted`) e flush assíncrono do cache de pipelines em vez de pausar `AudioSystem`/`XmaDecoder`, reconectando a superfície Vulkan sem travar o jogo.
+- **Botões físicos de volume sem lag nem crashes**: impede que o painel de volume do HyperOS/Android acione `SDLActivity.nativePause()` e recrie o swapchain, roteando volume diretamente para `AudioManager.STREAM_MUSIC`.
 
 ### 🎮 2 Perfis Otimizados (Intermediário-Avançado e Topo de Linha)
 Troque com **1 toque** direto no launcher:
@@ -48,8 +47,8 @@ Troque com **1 toque** direto no launcher:
 2. **Qualidade · 1080p**: resolução 1080p nítida, cache de texturas ampliado (`768/1024 MB`) e cadência de 120 Hz.
 
 ### ⚔️ Novo Launcher e HUD Minimalista "Sigilo Gravado"
-- Launcher em tela cheia com seletor rápido de perfis.
-- Novo HUD tátil minimalista (`DanteSigilButtonView`): vidro fumê (~88% transparente), traços finos dourado/carmesim, glifos gravados da Foice e Cruz Templária, gatilhos estilo lanceta gótica, analógicos flutuantes, D-Pad templário contínuo e contador de FPS limpo sem caixa.
+- **Botão Deslizante de Habilidades (`LB`)**: deslize em 4 direções (`Y`/`B`/`A`/`X`) para lançar magias com um único botão limpo na tela, além de selos circulares com a tecla Xbox em cada botão e atalho rápido para ocultar/mostrar o HUD.
+- **Multitouch Confiável e Escala até 220%**: rastreamento de `activePointerId` por controle e `releaseAllInputs()` eliminam botões/analógicos travados, áreas de toque ampliadas sem poluir o visual, ordem Z corrigida (`LT`/`LB` acima dos analógicos) e escala do editor de **60% a 220%**.
 
 ---
 

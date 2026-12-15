@@ -5,7 +5,11 @@ import android.content.SharedPreferences;
 import android.util.Log;
 
 import java.io.File;
-import java.io.FileWriter;
+import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.Arrays;
+import android.util.AtomicFile;
 import java.io.IOException;
 
 public class GameConfigManager {
@@ -34,6 +38,7 @@ public class GameConfigManager {
     public static final String PREF_PERF_MIGRATED_V5 = "perf_migrated_v5";
     public static final String PREF_PERF_MIGRATED_V6 = "perf_migrated_v6";
     public static final String PREF_PERF_MIGRATED_V7 = "perf_migrated_v7";
+    public static final String PREF_PERF_MIGRATED_V8 = "perf_migrated_v8";
 
     // Graphics & Engine preferences
     public static final String PREF_RES_SCALE_IDX = "resolution_scale_idx";
@@ -293,6 +298,23 @@ public class GameConfigManager {
             // vulkan_submit_on_primary_buffer_end=false, and reset stale sticker-HUD offsets.
             resetAllHudTransforms(context);
             prefs.edit().putBoolean(PREF_PERF_MIGRATED_V7, true).apply();
+            saveTomlConfig(context);
+        }
+        if (!prefs.getBoolean(PREF_PERF_MIGRATED_V8, false)) {
+            // Pass 12 Turnip/Fullscreen/Frametime migration (v1.0.25):
+            // - Enable true edge-to-edge Fullscreen (aspect_ratio_idx = 0) and 100% safe area
+            //   to eliminate the 4-sided black border on 20:9 displays.
+            // - Enable AdrenoTools KGSL GPU Turbo automatically when Turnip is active so Adreno
+            //   is not downclocked to ~80-99.9% gpubusy in menus/cutscenes/gameplay.
+            // - Default output edge to native 720p (matches Xbox 360 720p internal framebuffer,
+            //   eliminating 2.25x wasteful 1080p swapchain bandwidth) and disable dynamic rendering.
+            boolean useTurnip = prefs.getBoolean(PREF_USE_TURNIP, false);
+            prefs.edit()
+                 .putInt(PREF_ASPECT_RATIO_IDX, 0)
+                 .putInt(PREF_RES_SCALE_IDX, 0)
+                 .putBoolean(PREF_TURBO, useTurnip)
+                 .putBoolean(PREF_PERF_MIGRATED_V8, true)
+                 .apply();
             saveTomlConfig(context);
         }
     }
@@ -600,6 +622,7 @@ public class GameConfigManager {
         // 1 = Calidad · 1080p (Gama Alta)
         int clamped = (idx >= 1) ? 1 : 0;
         boolean quality = (clamped == 1);
+        boolean useTurnip = isTurnipEnabled(context);
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
                 .putInt(PREF_PERF_PROFILE_IDX, clamped)
                 .putInt(PREF_FPS_LIMIT_IDX, GamePerformance.FPS_MODE_AUTO)
@@ -608,8 +631,7 @@ public class GameConfigManager {
                 .putInt(PREF_PRESENT_EFFECT_IDX, 0)
                 .putBoolean(PREF_ASYNC_SHADERS, true)
                 .putInt(PREF_PIPELINE_THREADS_IDX, 1)
-                .putBoolean(PREF_TURBO, false)
-                .putBoolean("battery_guard", false)
+                .putBoolean(PREF_TURBO, useTurnip)
                 .apply();
         saveTomlConfig(context);
     }
@@ -724,7 +746,7 @@ public class GameConfigManager {
     /**
      * Writes dantes_inferno.toml to ensure settings are persistently loaded by rex::cvar::LoadConfig
      */
-    public static void saveTomlConfig(Context context) {
+    public static synchronized void saveTomlConfig(Context context) {
         File storage = getStorageDir(context);
         if (storage == null) return;
 
@@ -757,8 +779,19 @@ public class GameConfigManager {
         sb.append("gamma_render_target_as_unorm16 = false\n");
         sb.append("vulkan_submit_on_primary_buffer_end = false\n");
         sb.append("clear_memory_page_state = false\n");
-        sb.append("vulkan_dynamic_rendering = ").append(useTurnip ? "true" : "false").append("\n");
-        sb.append("audio_maxqframes = 64\n");
+        sb.append("vulkan_force_expand_rectangle_lists_in_vs = true\n");
+        sb.append("vulkan_force_expand_point_sprites_in_vs = true\n");
+        sb.append("vulkan_force_convert_quad_lists_to_triangle_lists = true\n");
+        sb.append("force_convert_quad_lists_to_triangle_lists = true\n");
+        sb.append("primitive_processor_cache_min_indices = 1024\n");
+        sb.append("vulkan_dynamic_rendering = false\n");
+        sb.append("present_safe_area_x = 100\n");
+        sb.append("present_safe_area_y = 100\n");
+        sb.append("present_allow_overscan_cutoff = false\n");
+        boolean fullscreen = (getAspectRatioIdx(context) == 0);
+        sb.append("present_letterbox = ").append(fullscreen ? "false" : "true").append("\n");
+        sb.append("present_render_pass_clear = ").append(fullscreen ? "false" : "true").append("\n");
+        sb.append("audio_maxqframes = 48\n");
         sb.append("ignore_thread_affinities = true\n");
         sb.append("ignore_thread_priorities = true\n");
         sb.append("vulkan_log_debug_messages = false\n");
@@ -783,12 +816,12 @@ public class GameConfigManager {
         if (perfProfile >= 1) {
             sb.append("texture_cache_memory_limit_soft = 768\n");
             sb.append("texture_cache_memory_limit_hard = 1024\n");
-            sb.append("texture_cache_memory_limit_render_to_texture = 128\n");
+            sb.append("texture_cache_memory_limit_render_to_texture = 256\n");
             sb.append("texture_cache_memory_limit_soft_lifetime = 150\n");
         } else {
             sb.append("texture_cache_memory_limit_soft = 512\n");
             sb.append("texture_cache_memory_limit_hard = 768\n");
-            sb.append("texture_cache_memory_limit_render_to_texture = 96\n");
+            sb.append("texture_cache_memory_limit_render_to_texture = 192\n");
             sb.append("texture_cache_memory_limit_soft_lifetime = 120\n");
         }
 
@@ -801,15 +834,15 @@ public class GameConfigManager {
             sb.append("vulkan_allow_present_mode_mailbox = false\n");
             sb.append("vulkan_allow_present_mode_fifo_relaxed = false\n");
         } else {
+            sb.append("vulkan_allow_present_mode_immediate = true\n");
             sb.append("vulkan_allow_present_mode_mailbox = true\n");
-            sb.append("vulkan_allow_present_mode_immediate = false\n");
             sb.append("vulkan_allow_present_mode_fifo_relaxed = true\n");
         }
 
-        String tomlContent = sb.toString();
+        byte[] tomlContent = sb.toString().getBytes(StandardCharsets.UTF_8);
 
-        try (FileWriter fw = new FileWriter(tomlFile)) {
-            fw.write(tomlContent);
+        try {
+            writeConfigIfChanged(tomlFile, tomlContent);
             Log.i(TAG, "Saved TOML config to: " + tomlFile.getAbsolutePath());
         } catch (IOException e) {
             Log.e(TAG, "Failed to write dantes_inferno.toml: " + e.getMessage(), e);
@@ -819,8 +852,8 @@ public class GameConfigManager {
         File gameFolder = new File(storage, "game");
         if (gameFolder.exists() && gameFolder.isDirectory()) {
             File gameToml = new File(gameFolder, "dantes_inferno.toml");
-            try (FileWriter fw = new FileWriter(gameToml)) {
-                fw.write(tomlContent);
+            try {
+                writeConfigIfChanged(gameToml, tomlContent);
             } catch (IOException ignored) {}
         }
 
@@ -835,8 +868,8 @@ public class GameConfigManager {
                 String storageGamePath = gameFolder.getCanonicalPath();
                 if (!activePath.equals(storagePath) && !activePath.equals(storageGamePath)) {
                     File activeToml = new File(activeGameDir, "dantes_inferno.toml");
-                    try (FileWriter fw = new FileWriter(activeToml)) {
-                        fw.write(tomlContent);
+                    try {
+                        writeConfigIfChanged(activeToml, tomlContent);
                         Log.i(TAG, "Mirrored TOML config to game dir: " + activeToml.getAbsolutePath());
                     } catch (IOException e) {
                         Log.w(TAG, "Could not mirror TOML to game dir (" + activeToml.getAbsolutePath() + "): " + e.getMessage());
@@ -847,8 +880,8 @@ public class GameConfigManager {
                         if (parentDir != null && parentDir.canWrite()) {
                             File parentToml = new File(parentDir, "dantes_inferno.toml");
                             if (parentToml.exists() && !parentDir.getCanonicalPath().equals(storagePath)) {
-                                try (FileWriter fw = new FileWriter(parentToml)) {
-                                    fw.write(tomlContent);
+                                try {
+                                    writeConfigIfChanged(parentToml, tomlContent);
                                 } catch (IOException ignored) {}
                             }
                         }
@@ -859,6 +892,22 @@ public class GameConfigManager {
             Log.w(TAG, "Failed mirroring TOML to game dir: " + t.getMessage());
         }
     }
+
+    private static void writeConfigIfChanged(File file, byte[] content) throws IOException {
+        if (file.isFile() && file.length() == content.length
+                && Arrays.equals(Files.readAllBytes(file.toPath()), content)) return;
+
+        AtomicFile config = new AtomicFile(file);
+        FileOutputStream stream = config.startWrite();
+        try {
+            stream.write(content);
+            config.finishWrite(stream);
+        } catch (IOException | RuntimeException failure) {
+            config.failWrite(stream);
+            throw failure;
+        }
+    }
+
 
     public static String extractDriverZip(Context context, android.net.Uri uri) throws Exception {
         File customDir = getCustomDriverDir(context);

@@ -20,6 +20,10 @@ import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
+
 import org.libsdl.app.SDLActivity;
 import org.libsdl.app.SDLControllerManager;
 
@@ -36,6 +40,8 @@ import java.util.List;
 public class VirtualControllerLayout extends RelativeLayout {
 
     public interface HostCallback {
+        int sessionEdge();
+        int sessionCap();
         void onPauseStateChanged(boolean paused);
         void onReturnToLauncherRequested();
         void onExitGameRequested();
@@ -69,16 +75,34 @@ public class VirtualControllerLayout extends RelativeLayout {
     private View cameraSwipeView;
     private VirtualJoystickView stickLeft;
     private VirtualJoystickView stickRight;
-    private VirtualDpadView dpad;
+    private SlidingAbilityButtonView btnAbilitySlider;
+    private AbilityWheelOverlayView abilityWheelOverlay;
 
     private View btnA, btnB, btnX, btnY;
     private View btnLb, btnLt, btnRb, btnRt;
     private View btnStart, btnSelect, btnL3, btnR3;
+    private int mPendingComboFaceKey = 0;
+    private boolean mPendingComboFacePressed = false;
+    private final Runnable mSlideComboPressFaceRunnable = () -> {
+        if (mPendingComboFaceKey != 0) {
+            mPendingComboFacePressed = true;
+            dispatchButton(mPendingComboFaceKey, true);
+        }
+    };
+    private final Runnable mSlideComboReleaseFaceRunnable = () -> {
+        if (mPendingComboFacePressed && mPendingComboFaceKey != 0) {
+            dispatchButton(mPendingComboFaceKey, false);
+        }
+        mPendingComboFacePressed = false;
+        mPendingComboFaceKey = 0;
+    };
+    private final Runnable mSlideComboReleaseLbRunnable = () -> dispatchButton(KeyEvent.KEYCODE_BUTTON_L1, false);
 
     // Top Minimalist Utility Sigils
     private View btnHudPause, btnHudEdit, btnHudToggle;
 
-    // Real-Time FPS HUD (2 Hz handler poll instead of 120 Hz Choreographer callback)
+    // One engine count per second. No extra rendering callback or background sampling.
+    private final GamePerformance.FrameStats stats = new GamePerformance.FrameStats();
     private View hudFpsContainer;
     private TextView tvHudFps;
     private TextView tvHudFrametime;
@@ -124,12 +148,25 @@ public class VirtualControllerLayout extends RelativeLayout {
     // HUD Visibility & Editor State
     private boolean mControlsVisible = true;
     private boolean mEditMode = false;
+    // Touch layout has different anchors. Leave the previous controller offsets untouched.
+    private static final String TOUCH_PREFIX = GameConfigManager.HUD_PREF_PREFIX + "touch_";
+    private static final int[] OPACITIES = {25, 50, 70, 100};
+    private int stagedOpacity = 70;
+    private SeekBar opacityBar;
+    private TextView opacityValue;
     private final List<HudControlEntry> mEditableEntries = new ArrayList<>();
+    private final List<Runnable> mInputReleaseHooks = new ArrayList<>();
     private HudControlEntry mSelectedEntry = null;
     private View layoutHudEditorBar;
     private TextView tvEditorSelected;
     private SeekBar seekbarEditorScale;
     private boolean mUpdatingSeekBar = false;
+
+    // Cached layout geometry to skip redundant 19-control reposition loops on unchanged passes
+    private int mLastLayoutW = -1;
+    private int mLastLayoutH = -1;
+    private Insets mLastSafeInsets = null;
+    private boolean mHudPositionsDirty = true;
 
     // Pause Overlay State
     private View layoutPauseOverlay;
@@ -163,7 +200,8 @@ public class VirtualControllerLayout extends RelativeLayout {
 
     public void togglePauseOverlay() {
         if (mEditMode) {
-            exitEditMode(true);
+            exitEditMode(false);
+            return;
         }
         setPauseOverlayVisible(!mPauseOverlayOpen);
     }
@@ -172,11 +210,13 @@ public class VirtualControllerLayout extends RelativeLayout {
         Context ctx = getContext();
         mCameraSwipeEnabled = GameConfigManager.isTouchCameraSwipeEnabled(ctx);
         mCameraSensitivity = GameConfigManager.getCameraSensitivity(ctx) / 100f;
+        if (!mEditMode) stagedOpacity = GameConfigManager.getControllerOpacity(ctx);
         applyOpacity();
-        mControlsVisible = GameConfigManager.isShowVirtualController(ctx);
+        mControlsVisible = mEditMode || GameConfigManager.isShowVirtualController(ctx);
         applyControlsVisibility();
-        loadAllHudTransforms();
+        if (!mEditMode) loadAllHudTransforms();
         syncPauseOverlayControls();
+        setupFpsCounter();
     }
 
     private void init() {
@@ -187,6 +227,12 @@ public class VirtualControllerLayout extends RelativeLayout {
 
         LayoutInflater.from(getContext()).inflate(R.layout.layout_virtual_controller, this, true);
 
+        View hudRoot = findViewById(R.id.virtual_controller_root);
+        ViewCompat.setOnApplyWindowInsetsListener(hudRoot, (view, insets) -> {
+            Insets cutout = insets.getInsets(WindowInsetsCompat.Type.displayCutout());
+            view.setPadding(cutout.left, cutout.top, cutout.right, cutout.bottom);
+            return insets;
+        });
         registerVirtualJoystick();
         bindViews();
         registerEditableControls();
@@ -195,15 +241,11 @@ public class VirtualControllerLayout extends RelativeLayout {
         setupTopUtilityListeners();
         setupEditorToolbar();
         setupPauseOverlay();
-        setupFpsCounter();
     }
 
     private void applyOpacity() {
-        int opacity = GameConfigManager.getControllerOpacity(getContext());
-        float raw = Math.max(0.15f, Math.min(1.0f, opacity / 100f));
-        // Etched glass sigils are already 87-91% transparent in their fills; keep hairlines
-        // effortlessly legible against bright lava/snow at default 70% while allowing ghost 25%.
-        float alpha = 0.25f + 0.75f * raw;
+        float alpha = Math.max(.25f, Math.min(1f, stagedOpacity / 100f));
+        opacityValue.setText(getContext().getString(R.string.touch_opacity, stagedOpacity));
         // Never set alpha < 1.0 on full-screen MATCH_PARENT controlsContainer: Android HWUI
         // allocates a full-screen 3200x1440 (18.4 MB) offscreen saveLayerAlpha FBO on every
         // joystick/button redraw. Apply alpha per control leaf instead.
@@ -211,13 +253,13 @@ public class VirtualControllerLayout extends RelativeLayout {
             controlsContainer.setAlpha(1.0f);
         }
         View[] controlViews = {
-            stickLeft, stickRight, dpad,
+            stickLeft, stickRight,
             btnA, btnB, btnX, btnY,
             btnLt, btnLb, btnRt, btnRb,
             btnStart, btnSelect, btnL3, btnR3
         };
         for (View v : controlViews) {
-            if (v != null) {
+            if (v != null && Math.abs(v.getAlpha() - alpha) > 0.005f) {
                 v.setAlpha(alpha);
             }
         }
@@ -262,7 +304,7 @@ public class VirtualControllerLayout extends RelativeLayout {
             stickRight.setAccentColor(0xFFC83B30);
             stickRight.setHintLabel("");
         }
-        dpad = findViewById(R.id.dpad);
+        abilityWheelOverlay = findViewById(R.id.ability_wheel_overlay);
 
         btnA = findViewById(R.id.btn_a);
         btnB = findViewById(R.id.btn_b);
@@ -271,6 +313,10 @@ public class VirtualControllerLayout extends RelativeLayout {
 
         btnLt = findViewById(R.id.btn_lt);
         btnLb = findViewById(R.id.btn_lb);
+        if (btnLb instanceof SlidingAbilityButtonView) {
+            btnAbilitySlider = (SlidingAbilityButtonView) btnLb;
+            btnAbilitySlider.setWheelOverlay(abilityWheelOverlay);
+        }
         btnRt = findViewById(R.id.btn_rt);
         btnRb = findViewById(R.id.btn_rb);
 
@@ -287,7 +333,10 @@ public class VirtualControllerLayout extends RelativeLayout {
         tvHudFps = findViewById(R.id.tv_hud_fps);
         tvHudFrametime = findViewById(R.id.tv_hud_frametime);
 
+        opacityBar = findViewById(R.id.seekbar_touch_opacity);
+        opacityValue = findViewById(R.id.tv_touch_opacity);
         layoutHudEditorBar = findViewById(R.id.layout_hud_editor_bar);
+        ViewCompat.setAccessibilityPaneTitle(layoutHudEditorBar, getContext().getString(R.string.editor_banner_title));
         tvEditorSelected = findViewById(R.id.tv_editor_selected);
         seekbarEditorScale = findViewById(R.id.seekbar_editor_scale);
 
@@ -299,55 +348,115 @@ public class VirtualControllerLayout extends RelativeLayout {
 
     private void registerEditableControls() {
         mEditableEntries.clear();
-        addEditable("fps_hud", "FPS", hudFpsContainer);
-        addEditable("hud_pause", "Menú Pausa", btnHudPause);
-        addEditable("hud_edit", "Editar HUD", btnHudEdit);
-        addEditable("hud_toggle", "Ocultar HUD", btnHudToggle);
-        addEditable("btn_lt", "Bloqueo LT", btnLt);
-        addEditable("btn_lb", "Magia LB", btnLb);
-        addEditable("btn_rt", "Agarre RT", btnRt);
-        addEditable("btn_rb", "Usar RB", btnRb);
-        addEditable("stick_left", "Stick Izquierdo", stickLeft);
-        addEditable("dpad", "Cruceta", dpad);
-        addEditable("btn_l3", "L3", btnL3);
-        addEditable("btn_select", "BACK", btnSelect);
-        addEditable("btn_start", "START", btnStart);
-        addEditable("btn_r3", "R3", btnR3);
-        addEditable("stick_right", "Stick Derecho", stickRight);
-        addEditable("btn_y", "Fuerte Y", btnY);
-        addEditable("btn_x", "Ligero X", btnX);
-        addEditable("btn_b", "Cruz B", btnB);
-        addEditable("btn_a", "Salto A", btnA);
+        addEditable("fps_hud", R.string.touch_fps_hud, hudFpsContainer);
+        addEditable("hud_pause", R.string.touch_hud_pause, btnHudPause);
+        addEditable("hud_edit", R.string.touch_hud_edit, btnHudEdit);
+        addEditable("hud_toggle", R.string.touch_hud_toggle, btnHudToggle);
+        addEditable("btn_lt", R.string.touch_btn_lt, btnLt);
+        addEditable("btn_lb", R.string.touch_btn_lb, btnLb);
+        addEditable("btn_rt", R.string.touch_btn_rt, btnRt);
+        addEditable("btn_rb", R.string.touch_btn_rb, btnRb);
+        addEditable("stick_left", R.string.touch_stick_left, stickLeft);
+        addEditable("btn_l3", R.string.touch_btn_l3, btnL3);
+        addEditable("btn_select", R.string.touch_btn_select, btnSelect);
+        addEditable("btn_start", R.string.touch_btn_start, btnStart);
+        addEditable("btn_r3", R.string.touch_btn_r3, btnR3);
+        addEditable("stick_right", R.string.touch_stick_right, stickRight);
+        addEditable("btn_y", R.string.touch_btn_y, btnY);
+        addEditable("btn_x", R.string.touch_btn_x, btnX);
+        addEditable("btn_b", R.string.touch_btn_b, btnB);
+        addEditable("btn_a", R.string.touch_btn_a, btnA);
     }
 
-    private void addEditable(String key, String label, View v) {
-        if (v != null) {
-            mEditableEntries.add(new HudControlEntry(key, label, v));
-        }
+    private void addEditable(String key, int labelId, View v) {
+        if (v == null) return;
+        String label = getContext().getString(labelId);
+        v.setContentDescription(label);
+        mEditableEntries.add(new HudControlEntry(key, label, v));
     }
 
     private void loadAllHudTransforms() {
         SharedPreferences prefs = getContext().getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
-        String p = GameConfigManager.HUD_PREF_PREFIX;
+        String p = TOUCH_PREFIX;
+        Insets safe = hudInsets();
         for (HudControlEntry e : mEditableEntries) {
             e.tx = prefs.getFloat(p + e.key + "_tx", 0f);
             e.ty = prefs.getFloat(p + e.key + "_ty", 0f);
-            e.scale = Math.max(0.6f, Math.min(1.6f, prefs.getFloat(p + e.key + "_sc", 1.0f)));
-            e.view.setTranslationX(e.tx);
-            e.view.setTranslationY(e.ty);
-            e.view.setScaleX(e.scale);
-            e.view.setScaleY(e.scale);
+            e.scale = Math.max(0.6f, Math.min(2.2f, prefs.getFloat(p + e.key + "_sc", 1.0f)));
+            if (Math.abs(e.view.getScaleX() - e.scale) > 0.002f) {
+                e.view.setScaleX(e.scale);
+                e.view.setScaleY(e.scale);
+            }
+            applyHudPosition(e, safe);
+        }
+        mHudPositionsDirty = (getWidth() == 0 || getHeight() == 0);
+    }
+
+    @Override
+    protected void onLayout(boolean changed, int left, int top, int right, int bottom) {
+        super.onLayout(changed, left, top, right, bottom);
+        int w = right - left;
+        int h = bottom - top;
+        Insets safe = hudInsets();
+        boolean insetsChanged = (mLastSafeInsets == null || !mLastSafeInsets.equals(safe));
+        if (!changed && !mHudPositionsDirty && !insetsChanged && w == mLastLayoutW && h == mLastLayoutH) {
+            return;
+        }
+        mLastLayoutW = w;
+        mLastLayoutH = h;
+        mLastSafeInsets = safe;
+        mHudPositionsDirty = false;
+        for (HudControlEntry entry : mEditableEntries) applyHudPosition(entry, safe);
+    }
+
+    private Insets hudInsets() {
+        WindowInsetsCompat window = ViewCompat.getRootWindowInsets(this);
+        return window == null ? Insets.NONE
+                : window.getInsets(WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.systemBars());
+    }
+
+    private void applyHudPosition(HudControlEntry entry) {
+        applyHudPosition(entry, hudInsets());
+    }
+
+    private void applyHudPosition(HudControlEntry entry, Insets safe) {
+        View view = entry.view;
+        if (getWidth() == 0 || getHeight() == 0 || view.getWidth() == 0) {
+            view.setTranslationX(entry.tx);
+            view.setTranslationY(entry.ty);
+            return;
+        }
+
+        int parentX = 0;
+        int parentY = 0;
+        for (android.view.ViewParent node = view.getParent(); node instanceof View && node != this;
+                node = node.getParent()) {
+            parentX += ((View) node).getLeft();
+            parentY += ((View) node).getTop();
+        }
+        float scaledLeft = parentX + view.getLeft() + view.getPivotX() * (1f - entry.scale);
+        float scaledTop = parentY + view.getTop() + view.getPivotY() * (1f - entry.scale);
+        float clampedX = GamePerformance.clampOffset(entry.tx, safe.left - scaledLeft,
+                getWidth() - safe.right - scaledLeft - view.getWidth() * entry.scale);
+        float clampedY = GamePerformance.clampOffset(entry.ty, safe.top - scaledTop,
+                getHeight() - safe.bottom - scaledTop - view.getHeight() * entry.scale);
+        if (Math.abs(view.getTranslationX() - clampedX) > 0.25f) {
+            view.setTranslationX(clampedX);
+        }
+        if (Math.abs(view.getTranslationY() - clampedY) > 0.25f) {
+            view.setTranslationY(clampedY);
         }
     }
 
     private void saveAllHudTransforms() {
         SharedPreferences.Editor ed = getContext().getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit();
-        String p = GameConfigManager.HUD_PREF_PREFIX;
+        String p = TOUCH_PREFIX;
         for (HudControlEntry e : mEditableEntries) {
             ed.putFloat(p + e.key + "_tx", e.tx);
             ed.putFloat(p + e.key + "_ty", e.ty);
             ed.putFloat(p + e.key + "_sc", e.scale);
         }
+        ed.putInt(GameConfigManager.PREF_CONTROLLER_OPACITY, stagedOpacity);
         ed.apply();
     }
 
@@ -356,7 +465,8 @@ public class VirtualControllerLayout extends RelativeLayout {
         if (hudFpsContainer == null) return;
 
         if (!showFps) {
-            hudFpsContainer.setVisibility(View.GONE);
+            hudFpsContainer.setVisibility(mEditMode ? View.VISIBLE : View.GONE);
+            if (mEditMode) hudFpsContainer.setAlpha(1f);
             setFpsPollingActive(false);
             return;
         }
@@ -372,25 +482,24 @@ public class VirtualControllerLayout extends RelativeLayout {
                     if (!mFpsPollingActive || !isAttachedToWindow()) {
                         return;
                     }
-                    float nativeFps = 0.0f;
-                    float nativeFt = 0.0f;
-                    try {
-                        nativeFps = MainActivity.nativeGetEngineFps();
-                        nativeFt = MainActivity.nativeGetEngineFrametime();
-                    } catch (Throwable ignored) {}
+                    float nativeFps = stats.sample(MainActivity.nativeGetGuestFrameCount(),
+                            android.os.SystemClock.elapsedRealtime());
+                    float nativeFt = nativeFps > 0f ? 1000f / nativeFps : 0f;
+                    // Preserve the native rate-limited stall watchdog.
+                    if (nativeFps == 0f) MainActivity.nativeGetEngineFps();
 
                     if (tvHudFps != null) {
                         final String fpsText;
                         final int fpsColor;
-                        if (nativeFps > 0.0f) {
+                        if (nativeFps >= 0.0f) {
                             int roundedFps = Math.round(nativeFps);
                             fpsText = roundedFps + " FPS";
-                            if (roundedFps >= 50) {
-                                fpsColor = 0xFF7EE787;
-                            } else if (roundedFps >= 35) {
+                            if (roundedFps >= 38) {
+                                fpsColor = 0xFFFFE7BE;
+                            } else if (roundedFps >= 30) {
                                 fpsColor = 0xFFE5BA73;
                             } else {
-                                fpsColor = 0xFFE85D54;
+                                fpsColor = 0xFFFF8060;
                             }
                         } else {
                             fpsText = "-- FPS";
@@ -426,12 +535,20 @@ public class VirtualControllerLayout extends RelativeLayout {
     }
 
     public void setFpsPollingActive(boolean active) {
-        boolean shouldRun = active && !mPauseOverlayOpen && GameConfigManager.isShowFpsEnabled(getContext());
+        boolean shouldRun = active && !mPauseOverlayOpen && !mEditMode && isAttachedToWindow()
+                && GameConfigManager.isShowFpsEnabled(getContext());
+        if (shouldRun == mFpsPollingActive) return;
         if (mFpsPollRunnable != null) {
             handler.removeCallbacks(mFpsPollRunnable);
         }
         mFpsPollingActive = shouldRun;
-        if (shouldRun && mFpsPollRunnable != null && isAttachedToWindow()) {
+        if (shouldRun && mFpsPollRunnable != null) {
+            stats.reset();
+            mLastFpsText = getContext().getString(R.string.hud_fps_placeholder);
+            mLastFtText = getContext().getString(R.string.hud_frametime_placeholder);
+            tvHudFps.setText(mLastFpsText);
+            tvHudFrametime.setText(mLastFtText);
+            stats.sample(MainActivity.nativeGetGuestFrameCount(), android.os.SystemClock.elapsedRealtime());
             handler.postDelayed(mFpsPollRunnable, 1000L);
         }
     }
@@ -446,16 +563,39 @@ public class VirtualControllerLayout extends RelativeLayout {
 
     @Override
     protected void onDetachedFromWindow() {
-        stopCameraSwipe();
-        for (int axis = 0; axis < 2; axis++) {
-            if (!Float.isNaN(mLastAxisValues[axis])) dispatchAnalog(axis, 0f);
-        }
-        handler.removeCallbacks(flushStickMotion);
-        pendingStickAxes = 0;
+        releaseAllInputs();
         super.onDetachedFromWindow();
         mFpsPollingActive = false;
         if (mFpsPollRunnable != null) {
             handler.removeCallbacks(mFpsPollRunnable);
+        }
+    }
+
+    /**
+     * Releases every active virtual button, trigger, stick, ability slide, and camera swipe
+     * so focus loss, app switches, pause overlays, or edit mode never leave an input stuck.
+     */
+    public void releaseAllInputs() {
+        stopCameraSwipe();
+        if (stickLeft != null) {
+            stickLeft.resetJoystick();
+        }
+        if (stickRight != null) {
+            stickRight.resetJoystick();
+        }
+        if (btnAbilitySlider != null) {
+            btnAbilitySlider.cancelActiveGesture();
+        }
+        cancelPendingSlideCombo(true);
+        for (Runnable hook : mInputReleaseHooks) {
+            hook.run();
+        }
+        handler.removeCallbacks(flushStickMotion);
+        pendingStickAxes = 0;
+        for (int axis = 0; axis < mLastAxisValues.length; axis++) {
+            if (!Float.isNaN(mLastAxisValues[axis]) && mLastAxisValues[axis] != 0f) {
+                sendAnalog(axis, 0f);
+            }
         }
     }
 
@@ -477,17 +617,46 @@ public class VirtualControllerLayout extends RelativeLayout {
             });
         }
 
-        if (dpad != null) {
-            dpad.setOnDpadListener((up, down, left, right, hatX, hatY) -> {
-                if (mEditMode) return;
-                try {
-                    SDLControllerManager.onNativeHat(VIRTUAL_DEVICE_ID, 0, hatX, hatY);
-                } catch (Throwable ignored) {}
-                dispatchKey(KeyEvent.KEYCODE_DPAD_UP, up);
-                dispatchKey(KeyEvent.KEYCODE_DPAD_DOWN, down);
-                dispatchKey(KeyEvent.KEYCODE_DPAD_LEFT, left);
-                dispatchKey(KeyEvent.KEYCODE_DPAD_RIGHT, right);
+        if (btnAbilitySlider != null) {
+            btnAbilitySlider.setOnAbilitySlideListener(new SlidingAbilityButtonView.OnAbilitySlideListener() {
+                @Override
+                public void onMagicHoldChanged(boolean pressed) {
+                    if (mEditMode) return;
+                    cancelPendingSlideCombo(false);
+                    dispatchButton(KeyEvent.KEYCODE_BUTTON_L1, pressed);
+                }
+
+                @Override
+                public void onAbilitySlideCast(int dir, long lbHeldDurationMs) {
+                    if (mEditMode) return;
+                    final int faceKey;
+                    switch (dir) {
+                        case AbilityWheelOverlayView.DIR_UP:    faceKey = KeyEvent.KEYCODE_BUTTON_Y; break;
+                        case AbilityWheelOverlayView.DIR_RIGHT: faceKey = KeyEvent.KEYCODE_BUTTON_B; break;
+                        case AbilityWheelOverlayView.DIR_DOWN:  faceKey = KeyEvent.KEYCODE_BUTTON_A; break;
+                        case AbilityWheelOverlayView.DIR_LEFT:  faceKey = KeyEvent.KEYCODE_BUTTON_X; break;
+                        default:
+                            dispatchButton(KeyEvent.KEYCODE_BUTTON_L1, false);
+                            return;
+                    }
+                    // Real Xbox 360 Dante's Inferno magic cast: hold LB >= 45 ms so the magic
+                    // modifier is registered, pulse the selected face button (Y/B/A/X) for 115 ms,
+                    // release the face button, then release LB 35 ms later.
+                    cancelPendingSlideCombo(false);
+                    dispatchButton(KeyEvent.KEYCODE_BUTTON_L1, true);
+                    mPendingComboFaceKey = faceKey;
+                    final long leadMs = (lbHeldDurationMs < 45L) ? (45L - lbHeldDurationMs) : 0L;
+                    if (leadMs == 0L) {
+                        mSlideComboPressFaceRunnable.run();
+                    } else {
+                        handler.postDelayed(mSlideComboPressFaceRunnable, leadMs);
+                    }
+                    handler.postDelayed(mSlideComboReleaseFaceRunnable, leadMs + 115L);
+                    handler.postDelayed(mSlideComboReleaseLbRunnable, leadMs + 150L);
+                }
             });
+        } else {
+            bindButtonTouch(btnLb, KeyEvent.KEYCODE_BUTTON_L1);
         }
 
         setupCameraSwipeZone();
@@ -497,7 +666,6 @@ public class VirtualControllerLayout extends RelativeLayout {
         bindButtonTouch(btnX, KeyEvent.KEYCODE_BUTTON_X);
         bindButtonTouch(btnY, KeyEvent.KEYCODE_BUTTON_Y);
 
-        bindButtonTouch(btnLb, KeyEvent.KEYCODE_BUTTON_L1);
         bindButtonTouch(btnRb, KeyEvent.KEYCODE_BUTTON_R1);
 
         bindTriggerTouch(btnLt, KeyEvent.KEYCODE_BUTTON_L2, 4);
@@ -512,6 +680,8 @@ public class VirtualControllerLayout extends RelativeLayout {
     @SuppressLint("ClickableViewAccessibility")
     private void setupCameraSwipeZone() {
         if (cameraSwipeView == null) return;
+        // An inactive listener returning false must let taps reach controls behind the camera zone.
+        cameraSwipeView.setClickable(false);
         final float density = getResources().getDisplayMetrics().density;
         cameraSwipeView.setOnTouchListener((v, event) -> {
             if (mEditMode || !mCameraSwipeEnabled || !mControlsVisible) {
@@ -535,29 +705,31 @@ public class VirtualControllerLayout extends RelativeLayout {
                 case MotionEvent.ACTION_MOVE:
                     if (mCameraPointerId != -1) {
                         int pIdx = event.findPointerIndex(mCameraPointerId);
-                        if (pIdx != -1) {
-                            float x = event.getX(pIdx);
-                            float y = event.getY(pIdx);
-                            float dx = x - mLastCamX;
-                            float dy = y - mLastCamY;
-                            mLastCamX = x;
-                            mLastCamY = y;
-
-                            float scale = (13.0f * density) / Math.max(0.5f, mCameraSensitivity);
-                            float targetX = Math.max(-1f, Math.min(1f, dx / scale));
-                            float targetY = Math.max(-1f, Math.min(1f, dy / scale));
-                            mSmoothCamX = mSmoothCamX * 0.25f + targetX * 0.75f;
-                            mSmoothCamY = mSmoothCamY * 0.25f + targetY * 0.75f;
-
-                            dispatchAnalog(2, mSmoothCamX);
-                            dispatchAnalog(3, mSmoothCamY);
-                            mLastCamMoveMs = android.os.SystemClock.uptimeMillis();
-                            if (!mCamResetPending) {
-                                mCamResetPending = true;
-                                handler.postDelayed(mResetCamSwipeRunnable, 80L);
-                            }
+                        if (pIdx == -1) {
+                            stopCameraSwipe();
                             return true;
                         }
+                        float x = event.getX(pIdx);
+                        float y = event.getY(pIdx);
+                        float dx = x - mLastCamX;
+                        float dy = y - mLastCamY;
+                        mLastCamX = x;
+                        mLastCamY = y;
+
+                        float scale = (13.0f * density) / Math.max(0.5f, mCameraSensitivity);
+                        float targetX = Math.max(-1f, Math.min(1f, dx / scale));
+                        float targetY = Math.max(-1f, Math.min(1f, dy / scale));
+                        mSmoothCamX = mSmoothCamX * 0.25f + targetX * 0.75f;
+                        mSmoothCamY = mSmoothCamY * 0.25f + targetY * 0.75f;
+
+                        dispatchAnalog(2, mSmoothCamX);
+                        dispatchAnalog(3, mSmoothCamY);
+                        mLastCamMoveMs = android.os.SystemClock.uptimeMillis();
+                        if (!mCamResetPending) {
+                            mCamResetPending = true;
+                            handler.postDelayed(mResetCamSwipeRunnable, 80L);
+                        }
+                        return true;
                     }
                     break;
                 case MotionEvent.ACTION_POINTER_UP:
@@ -578,6 +750,20 @@ public class VirtualControllerLayout extends RelativeLayout {
         });
     }
 
+    private void cancelPendingSlideCombo(boolean releaseLb) {
+        handler.removeCallbacks(mSlideComboPressFaceRunnable);
+        handler.removeCallbacks(mSlideComboReleaseFaceRunnable);
+        handler.removeCallbacks(mSlideComboReleaseLbRunnable);
+        if (mPendingComboFacePressed && mPendingComboFaceKey != 0) {
+            dispatchButton(mPendingComboFaceKey, false);
+        }
+        mPendingComboFacePressed = false;
+        mPendingComboFaceKey = 0;
+        if (releaseLb) {
+            dispatchButton(KeyEvent.KEYCODE_BUTTON_L1, false);
+        }
+    }
+
     private void stopCameraSwipe() {
         mCameraPointerId = -1;
         mCamResetPending = false;
@@ -590,13 +776,7 @@ public class VirtualControllerLayout extends RelativeLayout {
 
     private void setupTopUtilityListeners() {
         attachDragOrClickListener(btnHudPause, () -> setPauseOverlayVisible(!mPauseOverlayOpen));
-        attachDragOrClickListener(btnHudEdit, () -> {
-            if (mEditMode) {
-                exitEditMode(true);
-            } else {
-                enterEditMode();
-            }
-        });
+        attachDragOrClickListener(btnHudEdit, this::enterEditMode);
         attachDragOrClickListener(btnHudToggle, () -> {
             mControlsVisible = !mControlsVisible;
             GameConfigManager.setShowVirtualController(getContext(), mControlsVisible);
@@ -605,7 +785,7 @@ public class VirtualControllerLayout extends RelativeLayout {
         attachEditOnlyDrag(hudFpsContainer);
         attachEditOnlyDrag(stickLeft);
         attachEditOnlyDrag(stickRight);
-        attachEditOnlyDrag(dpad);
+        attachEditOnlyDrag(btnAbilitySlider);
     }
 
     private void applyControlsVisibility() {
@@ -613,19 +793,22 @@ public class VirtualControllerLayout extends RelativeLayout {
             controlsContainer.setVisibility(mControlsVisible ? View.VISIBLE : View.GONE);
         }
         if (btnHudPause != null) {
-            btnHudPause.setAlpha(mControlsVisible ? 0.85f : 0.55f);
+            btnHudPause.setAlpha(mControlsVisible ? 0.88f : 0.58f);
         }
-        // Keep the top screen completely clutter-free during normal gameplay (Edit & Hide live
-        // inside the Pause Menu); only show the ghost quick-restore eye sigil when HUD is hidden.
+        // Keep the HUD hide/show eye button ALWAYS visible & clearly styled with slash state when hidden.
         if (btnHudToggle != null) {
-            btnHudToggle.setVisibility(mControlsVisible ? View.GONE : View.VISIBLE);
-            btnHudToggle.setAlpha(0.55f);
+            btnHudToggle.setVisibility(View.VISIBLE);
+            btnHudToggle.setAlpha(mControlsVisible ? 0.88f : 0.72f);
+            if (btnHudToggle instanceof DanteSigilButtonView) {
+                ((DanteSigilButtonView) btnHudToggle).setToggledOff(!mControlsVisible);
+            }
         }
         if (btnHudEdit != null) {
-            btnHudEdit.setVisibility(View.GONE);
+            btnHudEdit.setVisibility(View.VISIBLE);
+            btnHudEdit.setAlpha(mEditMode ? 1f : (mControlsVisible ? 0.88f : 0.58f));
         }
         if (!mControlsVisible) {
-            stopCameraSwipe();
+            releaseAllInputs();
         }
     }
 
@@ -638,6 +821,7 @@ public class VirtualControllerLayout extends RelativeLayout {
 
     private void selectEditableEntry(HudControlEntry entry) {
         mSelectedEntry = entry;
+        seekbarEditorScale.setEnabled(entry != null);
         updateEditorSelectionHighlights();
         if (entry != null) {
             int pct = Math.round(entry.scale * 100f);
@@ -646,57 +830,114 @@ public class VirtualControllerLayout extends RelativeLayout {
             }
             if (seekbarEditorScale != null) {
                 mUpdatingSeekBar = true;
-                seekbarEditorScale.setProgress(Math.max(0, Math.min(100, pct - 60)));
+                seekbarEditorScale.setProgress(Math.max(0, Math.min(160, pct - 60)));
                 mUpdatingSeekBar = false;
             }
         }
     }
 
     private void updateEditorSelectionHighlights() {
-        for (HudControlEntry e : mEditableEntries) {
-            if (!mEditMode) {
-                e.view.setForeground(null);
-            } else {
-                GradientDrawable gd = new GradientDrawable();
-                gd.setColor(Color.TRANSPARENT);
-                gd.setCornerRadius(12f);
-                if (e == mSelectedEntry) {
-                    gd.setStroke(5, 0xFFFBBF24);
-                } else {
-                    gd.setStroke(2, 0x9938BDF8);
-                }
-                e.view.setForeground(gd);
-            }
-        }
+        for (HudControlEntry entry : mEditableEntries) entry.view.setForeground(null);
+        if (!mEditMode || mSelectedEntry == null) return;
+        GradientDrawable selection = new GradientDrawable();
+        selection.setColor(Color.TRANSPARENT);
+        selection.setCornerRadius(8 * getResources().getDisplayMetrics().density);
+        selection.setStroke(Math.max(1, Math.round(getResources().getDisplayMetrics().density)), 0xFFD4A762);
+        mSelectedEntry.view.setForeground(selection);
     }
 
     private void enterEditMode() {
+        if (mEditMode) return;
+        // Cancel held inputs before routing the next touches to the editor.
+        long now = android.os.SystemClock.uptimeMillis();
+        MotionEvent cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0f, 0f, 0);
+        controlsContainer.dispatchTouchEvent(cancel);
+        cancel.recycle();
+        releaseAllInputs();
+        mEditMode = true;
+        if (btnAbilitySlider != null) {
+            btnAbilitySlider.setEditMode(true);
+        }
+        // Absorb empty-space touches while editing instead of sending them to the SDL surface.
+        setClickable(true);
         mControlsVisible = true;
         applyControlsVisibility();
-        setPauseOverlayVisible(false);
-        mEditMode = true;
+        if (mPauseOverlayOpen) setPauseOverlayVisible(false);
+        setupFpsCounter();
+        syncOpacityBar();
         if (layoutHudEditorBar != null) {
+            layoutHudEditorBar.setTranslationX(0f);
+            layoutHudEditorBar.setTranslationY(0f);
             layoutHudEditorBar.setVisibility(View.VISIBLE);
         }
-        if (mSelectedEntry == null && !mEditableEntries.isEmpty()) {
-            mSelectedEntry = mEditableEntries.get(0);
-        }
-        selectEditableEntry(mSelectedEntry);
+        selectEditableEntry(null);
+        tvEditorSelected.setText(R.string.editor_tap_hint);
+        seekbarEditorScale.setEnabled(false);
     }
 
     private void exitEditMode(boolean save) {
         mEditMode = false;
+        if (btnAbilitySlider != null) {
+            btnAbilitySlider.setEditMode(false);
+        }
+        setClickable(false);
+        mControlsVisible = GameConfigManager.isShowVirtualController(getContext());
+        applyControlsVisibility();
+        setupFpsCounter();
         if (layoutHudEditorBar != null) {
             layoutHudEditorBar.setVisibility(View.GONE);
         }
         updateEditorSelectionHighlights();
+        if (!save) {
+            loadAllHudTransforms();
+            stagedOpacity = GameConfigManager.getControllerOpacity(getContext());
+            applyOpacity();
+        }
         if (save) {
             saveAllHudTransforms();
             Toast.makeText(getContext(), R.string.editor_saved_toast, Toast.LENGTH_SHORT).show();
         }
     }
 
+    private void syncOpacityBar() {
+        int position = 0;
+        for (int i = 1; i < OPACITIES.length; i++) {
+            if (Math.abs(stagedOpacity - OPACITIES[i]) < Math.abs(stagedOpacity - OPACITIES[position])) position = i;
+        }
+        opacityBar.setProgress(position);
+        applyOpacity();
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
     private void setupEditorToolbar() {
+        // The header doubles as a drag handle so no control is trapped behind the palette.
+        final float[] start = new float[4];
+        tvEditorSelected.setOnTouchListener((v,event) -> {
+            View bar = layoutHudEditorBar;
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                start[0] = event.getRawX();
+                start[1] = event.getRawY();
+                start[2] = bar.getTranslationX();
+                start[3] = bar.getTranslationY();
+            } else if (event.getActionMasked() == MotionEvent.ACTION_MOVE) {
+                Insets insets = hudInsets();
+                bar.setTranslationX(GamePerformance.clampOffset(start[2]+event.getRawX()-start[0],
+                        insets.left-bar.getLeft(), getWidth()-insets.right-bar.getRight()));
+                bar.setTranslationY(GamePerformance.clampOffset(start[3]+event.getRawY()-start[1],
+                        insets.top-bar.getTop(), getHeight()-insets.bottom-bar.getBottom()));
+            }
+            return true;
+        });
+        opacityBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int position, boolean fromUser) {
+                if (!fromUser || !mEditMode) return;
+                stagedOpacity = OPACITIES[position];
+                applyOpacity();
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar) {}
+            @Override public void onStopTrackingTouch(SeekBar bar) {}
+        });
+
         if (seekbarEditorScale != null) {
             seekbarEditorScale.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
                 @Override
@@ -707,6 +948,7 @@ public class VirtualControllerLayout extends RelativeLayout {
                     mSelectedEntry.scale = scale;
                     mSelectedEntry.view.setScaleX(scale);
                     mSelectedEntry.view.setScaleY(scale);
+                    applyHudPosition(mSelectedEntry);
                     if (tvEditorSelected != null) {
                         tvEditorSelected.setText(getContext().getString(R.string.editor_selected_fmt, mSelectedEntry.label, pct));
                     }
@@ -719,8 +961,16 @@ public class VirtualControllerLayout extends RelativeLayout {
         Button btnReset = findViewById(R.id.btn_editor_reset);
         if (btnReset != null) {
             btnReset.setOnClickListener(v -> {
-                GameConfigManager.resetAllHudTransforms(getContext());
-                loadAllHudTransforms();
+                stagedOpacity = 70;
+                syncOpacityBar();
+                // Stage the reset just like drag and scale. Commit only on Done.
+                for (HudControlEntry entry : mEditableEntries) {
+                    entry.tx = entry.ty = 0f;
+                    entry.scale = 1f;
+                    entry.view.setScaleX(1f);
+                    entry.view.setScaleY(1f);
+                    applyHudPosition(entry);
+                }
                 if (mSelectedEntry != null) {
                     selectEditableEntry(mSelectedEntry);
                 }
@@ -728,6 +978,7 @@ public class VirtualControllerLayout extends RelativeLayout {
             });
         }
 
+        findViewById(R.id.btn_editor_cancel).setOnClickListener(v -> exitEditMode(false));
         Button btnDone = findViewById(R.id.btn_editor_done);
         if (btnDone != null) {
             btnDone.setOnClickListener(v -> exitEditMode(true));
@@ -835,8 +1086,18 @@ public class VirtualControllerLayout extends RelativeLayout {
     private void setPauseOverlayVisible(boolean visible) {
         mPauseOverlayOpen = visible;
         if (visible) {
+            TextView summary = findViewById(R.id.pause_frame_summary);
+            boolean ready = stats.seconds() > 0 && hostCallback != null
+                    && GameConfigManager.isShowFpsEnabled(getContext());
+            summary.setVisibility(ready ? View.VISIBLE : View.GONE);
+            if (ready) {
+                int edge = hostCallback.sessionEdge();
+                String resolution = edge > 0 ? edge + "p" : getContext().getString(R.string.native_output);
+                summary.setText(getContext().getString(R.string.pause_frame_stats, resolution,
+                        hostCallback.sessionCap(), stats.seconds(), stats.average(), stats.lowest()));
+            }
             syncPauseOverlayControls();
-            stopCameraSwipe();
+            releaseAllInputs();
         }
         if (layoutPauseOverlay != null) {
             layoutPauseOverlay.setVisibility(visible ? View.VISIBLE : View.GONE);
@@ -860,20 +1121,11 @@ public class VirtualControllerLayout extends RelativeLayout {
                 if (entry != null) {
                     float newTx = dragState[2] + (event.getRawX() - dragState[0]);
                     float newTy = dragState[3] + (event.getRawY() - dragState[1]);
-                    int pw = getWidth();
-                    int ph = getHeight();
-                    if (pw > 0 && ph > 0) {
-                        float minTx = -view.getLeft();
-                        float maxTx = pw - view.getRight();
-                        float minTy = -view.getTop();
-                        float maxTy = ph - view.getBottom();
-                        newTx = Math.max(minTx, Math.min(maxTx, newTx));
-                        newTy = Math.max(minTy, Math.min(maxTy, newTy));
-                    }
                     entry.tx = newTx;
                     entry.ty = newTy;
-                    view.setTranslationX(newTx);
-                    view.setTranslationY(newTy);
+                    applyHudPosition(entry);
+                    entry.tx = view.getTranslationX();
+                    entry.ty = view.getTranslationY();
                 }
                 return true;
             case MotionEvent.ACTION_UP:
@@ -898,6 +1150,9 @@ public class VirtualControllerLayout extends RelativeLayout {
     @SuppressLint("ClickableViewAccessibility")
     private void attachDragOrClickListener(View view, Runnable onClick) {
         if (view == null) return;
+        view.setOnClickListener(v -> {
+            if (!mEditMode) onClick.run();
+        });
         final float[] dragState = new float[4];
         view.setOnTouchListener((v, event) -> {
             if (mEditMode) {
@@ -907,9 +1162,12 @@ public class VirtualControllerLayout extends RelativeLayout {
                 case MotionEvent.ACTION_DOWN:
                     v.setPressed(true);
                     return true;
+                case MotionEvent.ACTION_MOVE:
+                    return v.isPressed();
                 case MotionEvent.ACTION_UP:
                     v.setPressed(false);
-                    if (onClick != null) onClick.run();
+                    if (event.getX() >= 0 && event.getY() >= 0 && event.getX() < v.getWidth()
+                            && event.getY() < v.getHeight()) v.performClick();
                     return true;
                 case MotionEvent.ACTION_CANCEL:
                     v.setPressed(false);
@@ -923,19 +1181,51 @@ public class VirtualControllerLayout extends RelativeLayout {
     private void bindButtonTouch(View view, int keyCode) {
         if (view == null) return;
         final float[] dragState = new float[4];
+        final int[] activePointerId = {-1};
+        final Runnable forceRelease = () -> {
+            if (activePointerId[0] != -1 || view.isPressed()) {
+                activePointerId[0] = -1;
+                dispatchButton(keyCode, false);
+                if (view.isPressed()) view.setPressed(false);
+            }
+        };
+        mInputReleaseHooks.add(forceRelease);
         view.setOnTouchListener((v, event) -> {
             if (mEditMode) {
                 return handleDragEvent(v, event, dragState);
             }
-            switch (event.getActionMasked()) {
+            final int action = event.getActionMasked();
+            final int idx = event.getActionIndex();
+            switch (action) {
                 case MotionEvent.ACTION_DOWN:
-                    if (!v.isPressed()) v.setPressed(true);
+                    activePointerId[0] = event.getPointerId(idx);
                     dispatchButton(keyCode, true);
+                    if (!v.isPressed()) v.setPressed(true);
                     return true;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                    if (activePointerId[0] == -1) {
+                        activePointerId[0] = event.getPointerId(idx);
+                        dispatchButton(keyCode, true);
+                        if (!v.isPressed()) v.setPressed(true);
+                    }
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    if (activePointerId[0] != -1) {
+                        if (event.findPointerIndex(activePointerId[0]) == -1) {
+                            forceRelease.run();
+                        }
+                        return true;
+                    }
+                    return false;
+                case MotionEvent.ACTION_POINTER_UP:
+                    if (activePointerId[0] != -1 && event.getPointerId(idx) == activePointerId[0]) {
+                        forceRelease.run();
+                        return true;
+                    }
+                    return activePointerId[0] != -1;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
-                    if (v.isPressed()) v.setPressed(false);
-                    dispatchButton(keyCode, false);
+                    forceRelease.run();
                     return true;
             }
             return false;
@@ -946,21 +1236,54 @@ public class VirtualControllerLayout extends RelativeLayout {
     private void bindTriggerTouch(View view, int keyCode, int axis) {
         if (view == null) return;
         final float[] dragState = new float[4];
+        final int[] activePointerId = {-1};
+        final Runnable forceRelease = () -> {
+            if (activePointerId[0] != -1 || view.isPressed()) {
+                activePointerId[0] = -1;
+                dispatchButton(keyCode, false);
+                dispatchAnalog(axis, 0.0f);
+                if (view.isPressed()) view.setPressed(false);
+            }
+        };
+        mInputReleaseHooks.add(forceRelease);
         view.setOnTouchListener((v, event) -> {
             if (mEditMode) {
                 return handleDragEvent(v, event, dragState);
             }
-            switch (event.getActionMasked()) {
+            final int action = event.getActionMasked();
+            final int idx = event.getActionIndex();
+            switch (action) {
                 case MotionEvent.ACTION_DOWN:
-                    if (!v.isPressed()) v.setPressed(true);
+                    activePointerId[0] = event.getPointerId(idx);
                     dispatchButton(keyCode, true);
                     dispatchAnalog(axis, 1.0f);
+                    if (!v.isPressed()) v.setPressed(true);
                     return true;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                    if (activePointerId[0] == -1) {
+                        activePointerId[0] = event.getPointerId(idx);
+                        dispatchButton(keyCode, true);
+                        dispatchAnalog(axis, 1.0f);
+                        if (!v.isPressed()) v.setPressed(true);
+                    }
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    if (activePointerId[0] != -1) {
+                        if (event.findPointerIndex(activePointerId[0]) == -1) {
+                            forceRelease.run();
+                        }
+                        return true;
+                    }
+                    return false;
+                case MotionEvent.ACTION_POINTER_UP:
+                    if (activePointerId[0] != -1 && event.getPointerId(idx) == activePointerId[0]) {
+                        forceRelease.run();
+                        return true;
+                    }
+                    return activePointerId[0] != -1;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
-                    if (v.isPressed()) v.setPressed(false);
-                    dispatchButton(keyCode, false);
-                    dispatchAnalog(axis, 0.0f);
+                    forceRelease.run();
                     return true;
             }
             return false;

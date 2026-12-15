@@ -201,11 +201,8 @@ public class HIDDeviceManager {
         filter.addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED);
         filter.addAction(UsbManager.ACTION_USB_DEVICE_DETACHED);
         filter.addAction(HIDDeviceManager.ACTION_USB_PERMISSION);
-        if (Build.VERSION.SDK_INT >= 33) { /* Android 13.0 (TIRAMISU) */
-            mContext.registerReceiver(mUsbBroadcast, filter, Context.RECEIVER_EXPORTED);
-        } else {
-            mContext.registerReceiver(mUsbBroadcast, filter);
-        }
+        androidx.core.content.ContextCompat.registerReceiver(mContext, mUsbBroadcast, filter,
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);
 
         for (UsbDevice usbDevice : mUsbManager.getDeviceList().values()) {
             handleUsbDeviceAttached(usbDevice);
@@ -407,8 +404,15 @@ public class HIDDeviceManager {
             return;
         }
 
-        // Get our bonded devices.
-        for (BluetoothDevice device : btAdapter.getBondedDevices()) {
+        // Access can be revoked after initialization or while a callback is pending.
+        java.util.Set<BluetoothDevice> bonded;
+        try {
+            bonded = btAdapter.getBondedDevices();
+        } catch (SecurityException denied) {
+            Log.w(TAG, "Bluetooth access unavailable; leaving direct BLE input off");
+            return;
+        }
+        for (BluetoothDevice device : bonded) {
 
             Log.d(TAG, "Bluetooth device available: " + device);
             if (isSteamController(device)) {
@@ -460,7 +464,12 @@ public class HIDDeviceManager {
         ArrayList<BluetoothDevice> disconnected = new ArrayList<BluetoothDevice>();
         ArrayList<BluetoothDevice> connected = new ArrayList<BluetoothDevice>();
 
-        List<BluetoothDevice> currentConnected = mBluetoothManager.getConnectedDevices(BluetoothProfile.GATT);
+        List<BluetoothDevice> currentConnected;
+        try {
+            currentConnected = mBluetoothManager.getConnectedDevices(BluetoothProfile.GATT);
+        } catch (SecurityException denied) {
+            return; // Do not reschedule the Chromebook poll after access is lost.
+        }
 
         for (BluetoothDevice bluetoothDevice : currentConnected) {
             if (!mLastBluetoothDevices.contains(bluetoothDevice)) {
@@ -503,6 +512,7 @@ public class HIDDeviceManager {
                 return false;
             }
             HIDDeviceBLESteamController device = new HIDDeviceBLESteamController(this, bluetoothDevice);
+            if (device.getGatt() == null) return false;
             int id = device.getId();
             mBluetoothDevices.put(bluetoothDevice, device);
             mDevicesById.put(id, device);
@@ -532,18 +542,13 @@ public class HIDDeviceManager {
             return false;
         }
 
-        // If the device has no local name, we really don't want to try an equality check against it.
-        if (bluetoothDevice.getName() == null) {
+        try {
+            String name = bluetoothDevice.getName();
+            return name != null && (bluetoothDevice.getType() & BluetoothDevice.DEVICE_TYPE_LE) != 0
+                    && (name.equals("SteamController") || name.startsWith("Steam Ctrl"));
+        } catch (SecurityException denied) {
             return false;
         }
-
-        // Steam Controllers will always support Bluetooth Low Energy
-        if ((bluetoothDevice.getType() & BluetoothDevice.DEVICE_TYPE_LE) == 0) {
-            return false;
-        }
-
-        // Match on the name either the original Steam Controller or the new second-generation one advertise with.
-        return bluetoothDevice.getName().equals("SteamController") || bluetoothDevice.getName().startsWith("Steam Ctrl");
     }
 
     private void close() {

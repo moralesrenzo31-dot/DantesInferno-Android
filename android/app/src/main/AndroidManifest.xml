@@ -10,6 +10,13 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
+    <!-- SDL haptics on supported gamepads and devices. -->
+    <uses-permission android:name="android.permission.VIBRATE" />
+
+    <!-- Optional direct SDL connection to already paired controllers on Android 12+.
+         No scanning, no automatic permission prompt. Android InputDevice works without it. -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+
     <!-- Gamepad & Input features -->
     <uses-feature android:name="android.hardware.gamepad" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen" android:required="true" />
@@ -37,7 +44,7 @@
             android:name=".TitleActivity"
             android:exported="true"
             android:alwaysRetainTaskState="true"
-            android:launchMode="singleTask"
+            android:launchMode="singleTop"
             android:screenOrientation="sensorLandscape"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode"
             android:theme="@style/Theme.DantesInferno">
@@ -53,7 +60,7 @@
             android:name=".MainActivity"
             android:exported="false"
             android:alwaysRetainTaskState="true"
-            android:launchMode="singleTask"
+            android:launchMode="singleTop"
             android:screenOrientation="sensorLandscape"
             android:preferMinimalPostProcessing="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode"

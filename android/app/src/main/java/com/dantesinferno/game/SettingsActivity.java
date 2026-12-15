@@ -230,6 +230,11 @@ public class SettingsActivity extends AppCompatActivity {
                 GameConfigManager.setTurnipEnabled(this, isChecked);
                 if (isChecked) {
                     GameConfigManager.markTurnipLaunchInProgress(this, false);
+                    GameConfigManager.setTurboEnabled(this, true);
+                    if (switchTurboMode != null) switchTurboMode.setChecked(true);
+                } else {
+                    GameConfigManager.setTurboEnabled(this, false);
+                    if (switchTurboMode != null) switchTurboMode.setChecked(false);
                 }
                 updateDriverStatusText();
                 int msgRes = isChecked ? R.string.driver_turnip_enabled : R.string.driver_system_enabled;

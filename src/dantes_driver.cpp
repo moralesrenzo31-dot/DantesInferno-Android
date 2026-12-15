@@ -30,6 +30,7 @@ namespace {
 static DriverConfig g_driver_config;
 static std::mutex g_driver_mutex;
 static void* g_adrenotools_vulkan_handle = nullptr;
+static int g_last_applied_gpu_turbo = -1;
 static void* (*g_real_dlopen)(const char* filename, int flags) = nullptr;
 static int (*g_real_dlclose)(void* handle) = nullptr;
 
@@ -328,8 +329,11 @@ bool InitializeDriver() {
   SDL_SetHint("SDL_VULKAN_LIBRARY", "libvulkan.so");
 
   if (g_driver_config.enable_turbo) {
-    LOGI("Activating AdrenoTools GPU Turbo mode");
+    LOGI("Activating AdrenoTools GPU Turbo mode (KGSL_PROP_PWRCTRL=0)");
     adrenotools_set_turbo(true);
+    g_last_applied_gpu_turbo = 1;
+  } else {
+    g_last_applied_gpu_turbo = 0;
   }
 
   return true;
@@ -340,9 +344,23 @@ bool IsTurnipActive() {
   return g_adrenotools_vulkan_handle != nullptr;
 }
 
+void SetGpuTurbo(bool enable) {
+  std::lock_guard<std::mutex> lock(g_driver_mutex);
+  if (!g_adrenotools_vulkan_handle) return;
+  const int state = enable ? 1 : 0;
+  if (g_last_applied_gpu_turbo == state) return;
+  adrenotools_set_turbo(enable);
+  g_last_applied_gpu_turbo = state;
+  LOGI("Dynamic AdrenoTools GPU Turbo -> %s", enable ? "ENABLED" : "DISABLED");
+}
+
 void ShutdownDriver() {
   std::lock_guard<std::mutex> lock(g_driver_mutex);
   if (g_adrenotools_vulkan_handle) {
+    if (g_last_applied_gpu_turbo == 1) {
+      adrenotools_set_turbo(false);
+    }
+    g_last_applied_gpu_turbo = -1;
     LOGI("Shutting down AdrenoTools driver (%p)", g_adrenotools_vulkan_handle);
     void* handle = g_adrenotools_vulkan_handle;
     g_adrenotools_vulkan_handle = nullptr;
@@ -484,6 +502,12 @@ Java_com_dantesinferno_game_MainActivity_nativeSetDriverConfig(
   dantes::driver::SetDriverConfig(cfg);
 }
 
+extern "C" JNIEXPORT void JNICALL
+Java_com_dantesinferno_game_MainActivity_nativeSetGpuTurbo(
+    JNIEnv* /*env*/, jclass /*clazz*/, jboolean enable) {
+  dantes::driver::SetGpuTurbo(enable != JNI_FALSE);
+}
+
 #else
 
 namespace dantes::driver {
@@ -492,6 +516,7 @@ void SetDriverConfig(const DriverConfig&) {}
 const DriverConfig& GetDriverConfig() { static DriverConfig cfg; return cfg; }
 bool InitializeDriver() { return false; }
 bool IsTurnipActive() { return false; }
+void SetGpuTurbo(bool) {}
 void ShutdownDriver() {}
 void LogTextureCompressionSupport() {}
 

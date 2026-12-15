@@ -632,10 +632,10 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
 
         } else {
            nativeFocusChanged(false);
-           if (!mHasMultiWindow) {
-               mNextNativeState = NativeState.PAUSED;
-               SDLActivity.handleNativeState();
-           }
+           // Do NOT call nativePause() on transient window focus loss (e.g. HyperOS volume panel,
+           // notification shade, or Game Turbo overlay): tearing down the Vulkan swapchain and
+           // blocking SDLThread during a volume keypress caused severe lag/crashes. True app
+           // backgrounding is already handled cleanly by onPause() and surfaceDestroyed().
         }
     }
 

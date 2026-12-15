@@ -4,7 +4,6 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
-import android.graphics.CornerPathEffect;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
@@ -68,6 +67,12 @@ public class VirtualDpadView extends View {
         highlightPaint.setColor(0x78A82B20);
     }
 
+    @Override
+    public boolean hasOverlappingRendering() {
+        // Avoids HWUI offscreen saveLayer FBO allocation when alpha < 1.
+        return false;
+    }
+
     public void setOnDpadListener(OnDpadListener l) {
         this.listener = l;
     }
@@ -96,81 +101,34 @@ public class VirtualDpadView extends View {
         float r = radius;
         float aw = armWidth;
 
-        // Single unified continuous hollow Templar Cross contour (zero overlapping box seams)
-        Path crossContour = new Path();
-        float flare = aw * 1.08f;
-        float neck = aw * 0.86f;
-        crossContour.moveTo(cx - flare, cy - r);
-        crossContour.lineTo(cx + flare, cy - r);
-        crossContour.lineTo(cx + neck, cy - neck);
-        crossContour.lineTo(cx + r, cy - flare);
-        crossContour.lineTo(cx + r, cy + flare);
-        crossContour.lineTo(cx + neck, cy + neck);
-        crossContour.lineTo(cx + flare, cy + r);
-        crossContour.lineTo(cx - flare, cy + r);
-        crossContour.lineTo(cx - neck, cy + neck);
-        crossContour.lineTo(cx - r, cy + flare);
-        crossContour.lineTo(cx - r, cy - flare);
-        crossContour.lineTo(cx - neck, cy - neck);
-        crossContour.close();
-
-        CornerPathEffect smoothCorners = new CornerPathEffect(4.0f * density);
-
-        Paint basePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        basePaint.setStyle(Paint.Style.FILL);
-        basePaint.setPathEffect(smoothCorners);
-        basePaint.setColor(0x1E090605);
-        c.drawPath(crossContour, basePaint);
-
-        Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        strokePaint.setStyle(Paint.Style.STROKE);
-        strokePaint.setPathEffect(smoothCorners);
-        strokePaint.setStrokeWidth(0.95f * density);
-        strokePaint.setColor(0x82D8BE90);
-        c.drawPath(crossContour, strokePaint);
-
-        // Subtle hollow center diamond sigil
-        Paint diamondPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        diamondPaint.setStyle(Paint.Style.STROKE);
-        diamondPaint.setStrokeWidth(0.85f * density);
-        diamondPaint.setColor(0x72C84B3E);
-        float ds = aw * 0.34f;
-        Path diamond = new Path();
-        diamond.moveTo(cx, cy - ds);
-        diamond.lineTo(cx + ds, cy);
-        diamond.lineTo(cx, cy + ds);
-        diamond.lineTo(cx - ds, cy);
-        diamond.close();
-        c.drawPath(diamond, diamondPaint);
-
-        // Crisp razor-thin directional chevrons
-        Paint chev = new Paint(Paint.ANTI_ALIAS_FLAG);
-        chev.setStyle(Paint.Style.STROKE);
-        chev.setStrokeCap(Paint.Cap.ROUND);
-        chev.setStrokeJoin(Paint.Join.ROUND);
-        chev.setStrokeWidth(1.15f * density);
-        chev.setColor(0xC8F3E6D0);
-
-        float dist = r * 0.67f;
-        float s = aw * 0.25f;
-        Path p = new Path();
-        // Up
-        p.moveTo(cx - s, cy - dist + s * 0.55f);
-        p.lineTo(cx, cy - dist - s * 0.55f);
-        p.lineTo(cx + s, cy - dist + s * 0.55f);
-        // Down
-        p.moveTo(cx - s, cy + dist - s * 0.55f);
-        p.lineTo(cx, cy + dist + s * 0.55f);
-        p.lineTo(cx + s, cy + dist - s * 0.55f);
-        // Left
-        p.moveTo(cx - dist + s * 0.55f, cy - s);
-        p.lineTo(cx - dist - s * 0.55f, cy);
-        p.lineTo(cx - dist + s * 0.55f, cy + s);
-        // Right
-        p.moveTo(cx + dist - s * 0.55f, cy - s);
-        p.lineTo(cx + dist + s * 0.55f, cy);
-        p.lineTo(cx + dist - s * 0.55f, cy + s);
-        c.drawPath(p, chev);
+        c.translate(cx,cy);
+        Paint plate = new Paint(Paint.ANTI_ALIAS_FLAG);
+        plate.setColor(0x750C0806);
+        Paint edge = new Paint(Paint.ANTI_ALIAS_FLAG);
+        edge.setColor(0xE7F2D4A6);
+        edge.setStyle(Paint.Style.STROKE);
+        edge.setStrokeWidth(1.45f * density);
+        Path tile = new Path();
+        tile.moveTo(-aw, -r*.74f);
+        tile.lineTo(0, -r);
+        tile.lineTo(aw, -r*.74f);
+        tile.lineTo(aw*.68f, -r*.34f);
+        tile.lineTo(0, -r*.18f);
+        tile.lineTo(-aw*.68f, -r*.34f);
+        tile.close();
+        Path tip = new Path();
+        tip.moveTo(-aw*.54f, -r*.61f);
+        tip.lineTo(0, -r*.77f);
+        tip.lineTo(aw*.54f, -r*.61f);
+        for (int i = 0; i < 4; i++) {
+            c.drawPath(tile, plate);
+            c.drawPath(tip, edge);
+            c.rotate(90);
+        }
+        plate.setColor(0xFFF1744B);
+        c.rotate(45);
+        float d = .083f*r;
+        c.drawRect(-d,-d,d,d,plate);
     }
 
     @Override

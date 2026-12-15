@@ -88,6 +88,22 @@ public class TitleActivity extends AppCompatActivity {
     }
 
     @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        updateUiState();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (MainActivity.isSessionActive()) {
+            onStartGameClicked();
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    @Override
     protected void onResume() {
         super.onResume();
         hideSystemUi();
@@ -104,19 +120,12 @@ public class TitleActivity extends AppCompatActivity {
         updateUiState();
 
         if (fadeOverlay != null && fadeOverlay.getVisibility() == View.VISIBLE) {
-            fadeOverlay.animate()
-                .alpha(0f)
-                .setDuration(500)
-                .withEndAction(() -> {
-                    fadeOverlay.setVisibility(View.GONE);
-                    if (btnStartGame != null) btnStartGame.setEnabled(true);
-                    if (btnSettings != null) btnSettings.setEnabled(true);
-                })
-                .start();
-        } else {
-            if (btnStartGame != null) btnStartGame.setEnabled(true);
-            if (btnSettings != null) btnSettings.setEnabled(true);
+            fadeOverlay.animate().cancel();
+            fadeOverlay.setAlpha(0f);
+            fadeOverlay.setVisibility(View.GONE);
         }
+        if (btnStartGame != null) btnStartGame.setEnabled(true);
+        if (btnSettings != null) btnSettings.setEnabled(true);
     }
 
     @Override
@@ -223,8 +232,6 @@ public class TitleActivity extends AppCompatActivity {
                 updateUiState();
             });
         }
-
-        updateUiState();
     }
 
     private void updateUiState() {
@@ -291,7 +298,13 @@ public class TitleActivity extends AppCompatActivity {
             int edge = GamePerformance.outputShortEdge(GameConfigManager.getResolutionScaleIdx(this));
             String output = edge > 0 ? edge + "p" : getString(R.string.native_output);
             int targetFps = GamePerformance.nominalFpsForMode(GameConfigManager.getFpsLimitIdx(this));
-            tvDriverStatus.setText(getString(R.string.launch_config_summary, driver, output, targetFps));
+            int sessionEdge = MainActivity.activeSessionEdge();
+            String summary = getString(R.string.launch_config_summary, driver, output, targetFps);
+            if (sessionEdge >= 0 && sessionEdge != edge) {
+                String active = sessionEdge > 0 ? sessionEdge + "p" : getString(R.string.native_output);
+                summary = getString(R.string.session_output_pending, active, output, targetFps);
+            }
+            tvDriverStatus.setText(summary);
             tvDriverStatus.setTextColor(turnip ? 0xFF7EE787 : 0xFFD4A762);
         }
     }
@@ -484,27 +497,12 @@ public class TitleActivity extends AppCompatActivity {
         boolean turnipRequested = GameConfigManager.isTurnipEnabled(this);
         GameConfigManager.markTurnipLaunchInProgress(this, turnipRequested);
 
-        if (fadeOverlay != null) {
-            fadeOverlay.setVisibility(View.VISIBLE);
-            fadeOverlay.setAlpha(0f);
-            fadeOverlay.animate()
-                .alpha(1f)
-                .setDuration(400)
-                .withEndAction(() -> {
-                    Intent intent = new Intent(TitleActivity.this, MainActivity.class);
-                    if (isoPath != null && !isoPath.isEmpty()) {
-                        intent.putExtra(GameConfigManager.EXTRA_ISO_PATH, isoPath);
-                    }
-                    startActivity(intent);
-                })
-                .start();
-        } else {
-            Intent intent = new Intent(TitleActivity.this, MainActivity.class);
-            if (isoPath != null && !isoPath.isEmpty()) {
-                intent.putExtra(GameConfigManager.EXTRA_ISO_PATH, isoPath);
-            }
-            startActivity(intent);
+        Intent intent = new Intent(TitleActivity.this, MainActivity.class);
+        if (isoPath != null && !isoPath.isEmpty()) {
+            intent.putExtra(GameConfigManager.EXTRA_ISO_PATH, isoPath);
         }
+        startActivity(intent);
+        overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
     }
 
     private String getFileName(Uri uri) {

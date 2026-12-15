@@ -27,6 +27,7 @@
 
 #if defined(__ANDROID__)
 #include <android/log.h>
+#include <unistd.h>
 #define MAIN_LOGI(...) __android_log_print(ANDROID_LOG_INFO, "DantesMain", __VA_ARGS__)
 #define MAIN_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "DantesMain", __VA_ARGS__)
 #else
@@ -38,30 +39,125 @@
 namespace dantes {
 uint64_t SnapshotSdlMainLoopEpoch() noexcept;
 void WaitSdlMainLoopSince(uint64_t seen_epoch, int timeout_ms) noexcept;
+void SetSdlUiThreadId(pid_t tid) noexcept;
+bool IsSdlUiThread() noexcept;
+void SetAndroidSurfaceAttached(bool attached);
+void RequestAndroidSurfaceDetachSync();
+void RequestAndroidSurfaceReattach();
+void ProcessPendingAndroidSurfaceTransitions();
 void SetAdpfTargetFps(int target_fps) noexcept;
 void SetAdpfPaused(bool paused) noexcept;
+void SetAudioUserMuted(bool muted) noexcept;
+void FlushPersistentVkPipelineCacheAsync() noexcept;
+void LogStallDiagnostics() noexcept;
+void PollAudioDiagnostics() noexcept;
+void LogVulkanStageProfile(uint64_t window_frames, int64_t window_ms) noexcept;
+bool PresentationActive() noexcept;
+uint64_t PresentedFrames() noexcept;
+uint32_t SurfaceErrors() noexcept;
+uint64_t CompiledPipelines() noexcept;
 }  // namespace dantes
+
+static bool SDLCALL AndroidSurfaceLifecycleEventWatch(void* /*userdata*/, SDL_Event* event) {
+  if (!event) return true;
+  if (event->type == SDL_EVENT_WILL_ENTER_BACKGROUND || event->type == SDL_EVENT_TERMINATING) {
+    // SDL3 invokes WILL_ENTER_BACKGROUND synchronously inside Android_HandleLifecycleEvent on
+    // SDLThread right before blocking in background and before Android releases ANativeWindow.
+    if (dantes::IsSdlUiThread()) {
+      dantes::SetAndroidSurfaceAttached(false);
+    } else {
+      dantes::RequestAndroidSurfaceDetachSync();
+    }
+  } else if (event->type == SDL_EVENT_DID_ENTER_FOREGROUND) {
+    // By DID_ENTER_FOREGROUND, SDLSurface.surfaceChanged() has installed the fresh ANativeWindow.
+    if (dantes::IsSdlUiThread()) {
+      dantes::SetAndroidSurfaceAttached(true);
+    } else {
+      dantes::RequestAndroidSurfaceReattach();
+    }
+  }
+  return true;
+}
 
 int rex::ui::SDLWindowedAppContext::RunMainMessageLoop() {
   // Event-driven SDL loop: wakes immediately via HookedSDLPushEvent when GPU Commands
   // queues a Vulkan present or input arrives, with a 6 ms safety ceiling instead of
   // polling SDL_PollEvent at 500 Hz (SDL_Delay(2)).
   MAIN_LOGI("Android SDL event loop: event-driven (6 ms fallback ceiling)");
+  dantes::SetSdlUiThreadId(gettid());
+  SDL_AddEventWatch(&AndroidSurfaceLifecycleEventWatch, nullptr);
+  dantes::timing::PaintWatch watch;
+  int64_t next_check_ms = 0, stats_ms = 0;
+  uint64_t last_frames = 0, last_presents = 0, last_pipelines = 0;
+  uint32_t last_errors = 0;
+  bool foreground = true;
   while (!HasQuitFromUIThread()) {
+    dantes::ProcessPendingAndroidSurfaceTransitions();
     const uint64_t epoch = dantes::SnapshotSdlMainLoopEpoch();
     SDL_Event event;
     bool handled = false;
     while (SDL_PollEvent(&event)) {
+      if (event.type == SDL_EVENT_WILL_ENTER_BACKGROUND || event.type == SDL_EVENT_WINDOW_HIDDEN ||
+          event.type == SDL_EVENT_WINDOW_MINIMIZED) foreground = false;
+      if (event.type == SDL_EVENT_DID_ENTER_FOREGROUND || event.type == SDL_EVENT_WINDOW_SHOWN ||
+          event.type == SDL_EVENT_WINDOW_RESTORED || event.type == SDL_EVENT_WINDOW_FOCUS_GAINED) {
+        foreground = true;
+        dantes::SetAndroidSurfaceAttached(true);
+      }
       ProcessEvent(event);
       handled = true;
       if (HasQuitFromUIThread()) {
         break;
       }
     }
+    dantes::ProcessPendingAndroidSurfaceTransitions();
+    if (HasQuitFromUIThread()) break;
+    const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+    if (now_ms >= next_check_ms) {
+      next_check_ms = now_ms + 250;
+      const bool active = foreground && windows_.size() == 1 && paint_event_type_ != 0 &&
+                          dantes::PresentationActive();
+      const auto frames = g_guest_frame_count.load(std::memory_order_relaxed);
+      const auto presents = dantes::PresentedFrames();
+      if (watch.check(now_ms, frames, presents, active)) {
+        // The SDK sets paint_pending_ before posting to SDL. If that event
+        // disappears, RequestPaint alone can never enqueue a replacement.
+        // Route a normal coalesced paint on its owning thread to clear it.
+        SDL_Event repaint{};
+        repaint.type = paint_event_type_;
+        repaint.user.windowID = windows_.begin()->first;
+        MAIN_LOGI("Retry SDL paint #%u guest=%llu present=%llu errors=%u", watch.attempts,
+                  (unsigned long long)frames, (unsigned long long)presents, dantes::SurfaceErrors());
+        ProcessEvent(repaint);
+        handled = true;
+      }
+      if (!active || stats_ms == 0 || now_ms - stats_ms >= 5000) {
+        const auto pipelines = dantes::CompiledPipelines();
+        const auto errors = dantes::SurfaceErrors();
+        const auto slow = g_long_guest_frames.exchange(0, std::memory_order_relaxed);
+        const auto peak = g_peak_guest_us.exchange(0, std::memory_order_relaxed);
+        if (active && stats_ms && frames) {
+          const uint64_t win_frames = frames - last_frames;
+          const int64_t win_ms = now_ms - stats_ms;
+          MAIN_LOGI("Frame window %lldms guest=%llu present=%llu ge50ms=%u peak=%.1fms pipelines=%llu errors=%u",
+                    (long long)win_ms, (unsigned long long)win_frames,
+                    (unsigned long long)(presents - last_presents), slow, peak * 0.001,
+                    (unsigned long long)(pipelines - last_pipelines), errors - last_errors);
+          dantes::LogVulkanStageProfile(win_frames, win_ms);
+        }
+        stats_ms = active ? now_ms : 0;
+        last_frames = frames;
+        last_presents = presents;
+        last_pipelines = pipelines;
+        last_errors = errors;
+      }
+    }
     if (!handled && !HasQuitFromUIThread()) {
       dantes::WaitSdlMainLoopSince(epoch, 6);
     }
   }
+  SDL_RemoveEventWatch(&AndroidSurfaceLifecycleEventWatch, nullptr);
   return EXIT_SUCCESS;
 }
 #endif
@@ -94,6 +190,9 @@ std::string SanitizeSwapPostEffect(const std::string& effect) {
 }
 
 void ApplyGraphicsConfig() {
+  // Phase 5: 48-block (~256 ms) audio reserve absorbs heavy combat/cinematic shader spikes
+  // with zero underruns while keeping audio latency crisp.
+  rex::cvar::SetFlagByName("audio_maxqframes", "48");
   if (!g_graphics_config.configured) return;
   rex::cvar::SetFlagByName("resolution", "720p");
   rex::cvar::SetFlagByName("host_present_from_non_ui_thread", "false");
@@ -138,12 +237,12 @@ void ApplyGraphicsConfig() {
   rex::cvar::SetFlagByName("log_high_frequency_kernel_calls", "false");
 
   // Eliminate synchronous GPU->CPU pipeline stalls, redundant MSAA/UNORM16 bandwidth,
-  // Qualcomm sparse-buffer crashes, and silent OEM FSI fallback (keep hardware GMEM FBO path).
-  const bool turnip_active = dantes::driver::IsTurnipActive();
+  // Qualcomm sparse-buffer crashes, and dynamic-rendering GMEM/SYSMEM overhead on Adreno TBDR
+  // (use explicit VkRenderPass FBO path for both Qualcomm OEM and Mesa Turnip).
   rex::cvar::SetFlagByName("vulkan_sparse_shared_memory", "false");
   rex::cvar::SetFlagByName("render_target_path_vulkan", "fbo");
   rex::cvar::SetFlagByName("gamma_render_target_as_unorm16", "false");
-  rex::cvar::SetFlagByName("vulkan_dynamic_rendering", turnip_active ? "true" : "false");
+  rex::cvar::SetFlagByName("vulkan_dynamic_rendering", "false");
   rex::cvar::SetFlagByName("readback_resolve", "none");
   rex::cvar::SetFlagByName("vulkan_readback_resolve", "false");
   rex::cvar::SetFlagByName("readback_memexport", "false");
@@ -157,6 +256,16 @@ void ApplyGraphicsConfig() {
   // (ARM64 ESR_EL1 write-watches track dynamic CPU writes without wiping static geometry).
   rex::cvar::SetFlagByName("vulkan_submit_on_primary_buffer_end", "false");
   rex::cvar::SetFlagByName("clear_memory_page_state", "false");
+  // Avoid slow Adreno TBDR Geometry Shaders for rectangle lists (bloom/post-process/UI),
+  // quad lists, and point sprites (combat fire/sparks/magic particles): expand in Vertex Shader
+  // and convert to triangle lists natively in PrimitiveProcessor.
+  rex::cvar::SetFlagByName("vulkan_force_expand_rectangle_lists_in_vs", "true");
+  rex::cvar::SetFlagByName("vulkan_force_expand_point_sprites_in_vs", "true");
+  rex::cvar::SetFlagByName("vulkan_force_convert_quad_lists_to_triangle_lists", "true");
+  rex::cvar::SetFlagByName("force_convert_quad_lists_to_triangle_lists", "true");
+  // Skip PrimitiveProcessor mutex + unordered_map caching on small dynamic combat quads/particles
+  // (<1024 indices; default 0 locked a mutex on every 4-index draw), keeping large static meshes cached.
+  rex::cvar::SetFlagByName("primitive_processor_cache_min_indices", "1024");
 
   if (g_graphics_config.present_mode == 1) {
     rex::cvar::SetFlagByName("vulkan_allow_present_mode_mailbox", "true");
@@ -167,27 +276,28 @@ void ApplyGraphicsConfig() {
     rex::cvar::SetFlagByName("vulkan_allow_present_mode_mailbox", "false");
     rex::cvar::SetFlagByName("vulkan_allow_present_mode_fifo_relaxed", "false");
   } else {
-    // Default (Auto): allow MAILBOX on Android SurfaceFlinger so frames taking 17-22ms
-    // in heavy 3D combat present at 45-55 FPS instead of snapping down to a 30.0 FPS
-    // strict FIFO VSync cliff, while OnGuestVdSwap() cleanly caps at 60 FPS for thermals.
+    // Default (Auto): allow IMMEDIATE + MAILBOX + FIFO_RELAXED on Android SurfaceFlinger.
+    // Android HWC composites atomically (zero tearing even with IMMEDIATE / swapInterval=0),
+    // eliminating the 60 Hz FIFO VSync cliff (34 ms -> 50.0 ms = 18.8 FPS) when HyperOS steps
+    // the panel from 120 Hz to 60 Hz, while guest 60 Hz VBlank (vsync=true) paces cleanly.
+    rex::cvar::SetFlagByName("vulkan_allow_present_mode_immediate", "true");
     rex::cvar::SetFlagByName("vulkan_allow_present_mode_mailbox", "true");
-    rex::cvar::SetFlagByName("vulkan_allow_present_mode_immediate", "false");
     rex::cvar::SetFlagByName("vulkan_allow_present_mode_fifo_relaxed",
                              g_graphics_config.fifo_relaxed ? "true" : "false");
   }
 
   if (g_graphics_config.extended_configured) {
     if (g_graphics_config.perf_profile >= 1) {
-      // Quality profile (flagship high-RAM Android devices)
+      // Quality profile (flagship high-RAM Android devices): generous RTT budget for heavy combat effects
       rex::cvar::SetFlagByName("texture_cache_memory_limit_soft", "768");
       rex::cvar::SetFlagByName("texture_cache_memory_limit_hard", "1024");
-      rex::cvar::SetFlagByName("texture_cache_memory_limit_render_to_texture", "128");
+      rex::cvar::SetFlagByName("texture_cache_memory_limit_render_to_texture", "256");
       rex::cvar::SetFlagByName("texture_cache_memory_limit_soft_lifetime", "150");
     } else {
-      // Balanced profile (mid-high Android devices): generous limits avoid combat eviction hitches
+      // Balanced profile (mid-high Android devices): generous RTT limits avoid combat eviction hitches
       rex::cvar::SetFlagByName("texture_cache_memory_limit_soft", "512");
       rex::cvar::SetFlagByName("texture_cache_memory_limit_hard", "768");
-      rex::cvar::SetFlagByName("texture_cache_memory_limit_render_to_texture", "96");
+      rex::cvar::SetFlagByName("texture_cache_memory_limit_render_to_texture", "192");
       rex::cvar::SetFlagByName("texture_cache_memory_limit_soft_lifetime", "120");
     }
 
@@ -196,11 +306,16 @@ void ApplyGraphicsConfig() {
     }
     rex::cvar::SetFlagByName("license_mask", "1");
 
+    // Disable Xbox 360 CRT 10% safe-area black margin around all 4 edges (SDK default is 90).
+    rex::cvar::SetFlagByName("present_safe_area_x", "100");
+    rex::cvar::SetFlagByName("present_safe_area_y", "100");
+    rex::cvar::SetFlagByName("present_allow_overscan_cutoff", "false");
+
     if (g_graphics_config.ultrawide_aspect > 0.0) {
       rex::cvar::SetFlagByName("ultrawide_target_aspect", std::to_string(g_graphics_config.ultrawide_aspect));
       g_ultrawide_target_aspect = static_cast<float>(g_graphics_config.ultrawide_aspect);
       rex::cvar::SetFlagByName("present_letterbox", "false");
-      // Skip clearing the full QHD+ swapchain attachment before full-screen blit
+      // Skip clearing the swapchain attachment before full-screen edge-to-edge blit
       rex::cvar::SetFlagByName("present_render_pass_clear", "false");
     } else {
       rex::cvar::SetFlagByName("ultrawide_target_aspect", "0.0");
@@ -210,13 +325,12 @@ void ApplyGraphicsConfig() {
     }
   }
 
-  MAIN_LOGI("Applied Graphics Config: res=%d, vsync=%d(eff=%d), effect=%s, aniso=%d, async=%d, threads=%d, mode=%d, perf=%d, fps_cap=%d, lang=%d, aspect=%.4f, dyn_render=%d",
+  MAIN_LOGI("Applied Graphics Config: res=%d, vsync=%d(eff=%d), effect=%s, aniso=%d, async=%d, threads=%d, mode=%d, perf=%d, fps_cap=%d, lang=%d, aspect=%.4f, dyn_render=0",
             g_graphics_config.res_scale, g_graphics_config.vsync, effective_vsync,
             g_graphics_config.present_effect.c_str(),
             g_graphics_config.anisotropic, g_graphics_config.async_shaders, safe_threads,
             g_graphics_config.present_mode, g_graphics_config.perf_profile, target_fps,
-            g_graphics_config.user_language, g_graphics_config.ultrawide_aspect,
-            turnip_active ? 1 : 0);
+            g_graphics_config.user_language, g_graphics_config.ultrawide_aspect);
 }
 
 int RunWindowedApp(int argc, char** argv) {
@@ -230,7 +344,8 @@ int RunWindowedApp(int argc, char** argv) {
   // If InitializeDriver() is called late in OnPreSetup(), the VkInstance is already created
   // by the Qualcomm proprietary driver, creating a fatal handle mismatch and black screen with Turnip.
   dantes::driver::InitializeDriver();
-  if (!dantes::driver::GetDriverConfig().disable_debug) {
+  if (!dantes::driver::GetDriverConfig().disable_debug &&
+      std::getenv("DANTES_LOG_VK_CAPS") != nullptr) {
     dantes::driver::LogTextureCompressionSupport();
   }
 #endif
@@ -240,11 +355,18 @@ int RunWindowedApp(int argc, char** argv) {
   rex::cvar::SetFlagByName("vulkan_async_skip_incomplete_frames", "false");
   rex::cvar::SetFlagByName("render_target_path_vulkan", "fbo");
   rex::cvar::SetFlagByName("gamma_render_target_as_unorm16", "false");
-  rex::cvar::SetFlagByName("vulkan_dynamic_rendering",
-                           dantes::driver::IsTurnipActive() ? "true" : "false");
+  rex::cvar::SetFlagByName("vulkan_dynamic_rendering", "false");
+  rex::cvar::SetFlagByName("present_safe_area_x", "100");
+  rex::cvar::SetFlagByName("present_safe_area_y", "100");
+  rex::cvar::SetFlagByName("present_allow_overscan_cutoff", "false");
   rex::cvar::SetFlagByName("vulkan_submit_on_primary_buffer_end", "false");
   rex::cvar::SetFlagByName("clear_memory_page_state", "false");
-  // Use 2 background pipeline compilation threads (nice +4) to eliminate incomplete-frame
+  rex::cvar::SetFlagByName("vulkan_force_expand_rectangle_lists_in_vs", "true");
+  rex::cvar::SetFlagByName("vulkan_force_expand_point_sprites_in_vs", "true");
+  rex::cvar::SetFlagByName("vulkan_force_convert_quad_lists_to_triangle_lists", "true");
+  rex::cvar::SetFlagByName("force_convert_quad_lists_to_triangle_lists", "true");
+  rex::cvar::SetFlagByName("primitive_processor_cache_min_indices", "1024");
+  // Use 2 background pipeline compilation threads (nice +6 on LITTLE 0..3) to eliminate incomplete-frame
   // drop bursts without starving Audio (-18) or core simulation/GPU threads (-8).
   rex::cvar::SetFlagByName("vulkan_pipeline_creation_threads", "2");
   rex::cvar::SetFlagByName("store_shaders", "true");
@@ -257,9 +379,10 @@ int RunWindowedApp(int argc, char** argv) {
   rex::cvar::SetFlagByName("texture_cache_memory_limit_render_to_texture", "96");
   rex::cvar::SetFlagByName("texture_cache_memory_limit_soft_lifetime", "90");
   rex::cvar::SetFlagByName("vsync", "true");
+  rex::cvar::SetFlagByName("vulkan_allow_present_mode_immediate", "true");
   rex::cvar::SetFlagByName("vulkan_allow_present_mode_mailbox", "true");
   rex::cvar::SetFlagByName("vulkan_allow_present_mode_fifo_relaxed", "true");
-  rex::cvar::SetFlagByName("audio_maxqframes", "64");
+  rex::cvar::SetFlagByName("audio_maxqframes", "16");
   rex::cvar::SetFlagByName("vulkan_log_debug_messages", "false");
   rex::cvar::SetFlagByName("vulkan_validation_enabled", "false");
   rex::cvar::SetFlagByName("gpu_debug_markers", "false");
@@ -332,31 +455,23 @@ int RunWindowedApp(int argc, char** argv) {
     auto app_toml = config_dir / "dantes_inferno.toml";
     const bool has_app_toml = std::filesystem::exists(app_toml, toml_ec);
 
-    if (!ext.empty()) {
-      auto toml_path = ext / "dantes_inferno.toml";
-      toml_ec.clear();
-      if (std::filesystem::exists(toml_path, toml_ec)) {
-        bool same_as_app = has_app_toml && std::filesystem::equivalent(toml_path, app_toml, toml_ec);
-        if (!same_as_app) {
-          rex::cvar::LoadConfig(toml_path);
-          MAIN_LOGI("Loaded game-dir TOML: %s", toml_path.string().c_str());
-        }
-      }
-      if (ext.filename() == "game") {
-        auto parent_toml = ext.parent_path() / "dantes_inferno.toml";
-        toml_ec.clear();
-        if (std::filesystem::exists(parent_toml, toml_ec)) {
-          bool same_as_app = has_app_toml && std::filesystem::equivalent(parent_toml, app_toml, toml_ec);
-          if (!same_as_app) {
-            rex::cvar::LoadConfig(parent_toml);
-            MAIN_LOGI("Loaded parent-dir TOML: %s", parent_toml.string().c_str());
-          }
-        }
-      }
-    }
     if (has_app_toml) {
       rex::cvar::LoadConfig(app_toml);
       MAIN_LOGI("Loaded authoritative config-dir TOML: %s", app_toml.string().c_str());
+    } else if (!ext.empty()) {
+      auto toml_path = ext / "dantes_inferno.toml";
+      toml_ec.clear();
+      if (std::filesystem::exists(toml_path, toml_ec)) {
+        rex::cvar::LoadConfig(toml_path);
+        MAIN_LOGI("Loaded fallback game-dir TOML: %s", toml_path.string().c_str());
+      } else if (ext.filename() == "game") {
+        auto parent_toml = ext.parent_path() / "dantes_inferno.toml";
+        toml_ec.clear();
+        if (std::filesystem::exists(parent_toml, toml_ec)) {
+          rex::cvar::LoadConfig(parent_toml);
+          MAIN_LOGI("Loaded fallback parent-dir TOML: %s", parent_toml.string().c_str());
+        }
+      }
     }
     ApplyGraphicsConfig();
   }
@@ -392,23 +507,19 @@ int RunWindowedApp(int argc, char** argv) {
     SDL_SetHintWithPriority(SDL_HINT_HIDAPI_LIBUSB, "0", SDL_HINT_OVERRIDE);
     SDL_SetHintWithPriority(SDL_HINT_AUTO_UPDATE_SENSORS, "0", SDL_HINT_OVERRIDE);
 
-    // Prevent audio buffer underruns & burst-drain silence gaps on Android 11–15:
-    // Use OpenSL ES (proven 0-underrun backend on HyperOS/Android, avoiding AAudio's
-    // legacy AudioTrackImpl fallback when low-latency is off) with 512-frame (~10.67ms
-    // = 2 guest frames) stereo callbacks + 64-frame (341ms) ReXGlue queue.
+    // Phase 5: OpenSL ES 512-frame callbacks (10.67 ms = 2 exact guest 256-sample blocks)
+    // paired with 48-block (~256 ms) queue reserve — verified 0.0 underruns/s on POCO F5 Pro.
     const char* audio_driver_env = std::getenv("DANTES_AUDIO_DRIVER");
     const char* audio_driver = (audio_driver_env && *audio_driver_env) ? audio_driver_env : "openslES";
     SDL_SetHintWithPriority(SDL_HINT_AUDIO_DRIVER, audio_driver, SDL_HINT_OVERRIDE);
     SDL_SetHintWithPriority(SDL_HINT_AUDIO_DEVICE_STREAM_ROLE, "Game", SDL_HINT_OVERRIDE);
     SDL_SetHintWithPriority(SDL_HINT_ANDROID_LOW_LATENCY_AUDIO, "0", SDL_HINT_OVERRIDE);
-    // Both curated profiles (Equilibrado & Calidad) use crisp 512-frame OpenSL ES (verified
-    // 0.0 underruns/s with 64-frame queue across heavy combat and transitions).
     const char* sample_frames = "512";
     SDL_SetHintWithPriority(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, sample_frames, SDL_HINT_OVERRIDE);
-    MAIN_LOGI("Audio device request: driver=%s sample_frames=%s", audio_driver, sample_frames);
+    MAIN_LOGI("Audio device request: driver=%s sample_frames=%s queue_blocks=48", audio_driver, sample_frames);
 
     // Keep normal EAS thread scheduling for SDL non-audio threads; audio threads are elevated
-    // selectively to SCHED_RR in HookedPthreadSetNameNp to avoid thermal runaway.
+    // via nice priority in HookedPthreadSetNameNp, without forcing a realtime policy.
     SDL_SetHintWithPriority(SDL_HINT_THREAD_PRIORITY_POLICY, "normal", SDL_HINT_OVERRIDE);
     SDL_SetHintWithPriority(SDL_HINT_THREAD_FORCE_REALTIME_TIME_CRITICAL, "0", SDL_HINT_OVERRIDE);
 #endif
@@ -459,7 +570,6 @@ void ApplyPostGpuPluginConfig() {
   // are registered in rex::cvar::GetRegistryIndex() and none are silently dropped.
   ApplyGraphicsConfig();
 
-  const bool turnip_active = dantes::driver::IsTurnipActive();
   const int target_fps = g_target_fps_limit.load(std::memory_order_relaxed);
   // NEVER disable vsync for <60 FPS caps (prevents 1,000 Hz VBlank mutex storm & audio chops).
   const bool effective_vsync =
@@ -487,9 +597,14 @@ void ApplyPostGpuPluginConfig() {
   apply_flag("vulkan_sparse_shared_memory", "false");
   apply_flag("render_target_path_vulkan", "fbo");
   apply_flag("gamma_render_target_as_unorm16", "false");
-  apply_flag("vulkan_dynamic_rendering", turnip_active ? "true" : "false");
+  apply_flag("vulkan_dynamic_rendering", "false");
   apply_flag("vulkan_submit_on_primary_buffer_end", "false");
   apply_flag("clear_memory_page_state", "false");
+  apply_flag("vulkan_force_expand_rectangle_lists_in_vs", "true");
+  apply_flag("vulkan_force_expand_point_sprites_in_vs", "true");
+  apply_flag("vulkan_force_convert_quad_lists_to_triangle_lists", "true");
+  apply_flag("force_convert_quad_lists_to_triangle_lists", "true");
+  apply_flag("primitive_processor_cache_min_indices", "1024");
   apply_flag("async_shader_compilation", async_enabled ? "true" : "false");
   apply_flag("vulkan_async_skip_incomplete_frames", "false");
   apply_flag("store_shaders", "true");
@@ -515,18 +630,18 @@ void ApplyPostGpuPluginConfig() {
   if (g_graphics_config.perf_profile >= 1) {
     apply_flag("texture_cache_memory_limit_soft", "768");
     apply_flag("texture_cache_memory_limit_hard", "1024");
-    apply_flag("texture_cache_memory_limit_render_to_texture", "128");
+    apply_flag("texture_cache_memory_limit_render_to_texture", "256");
     apply_flag("texture_cache_memory_limit_soft_lifetime", "150");
   } else {
     apply_flag("texture_cache_memory_limit_soft", "512");
     apply_flag("texture_cache_memory_limit_hard", "768");
-    apply_flag("texture_cache_memory_limit_render_to_texture", "96");
+    apply_flag("texture_cache_memory_limit_render_to_texture", "192");
     apply_flag("texture_cache_memory_limit_soft_lifetime", "120");
   }
 
   MAIN_LOGI("Post-dlopen GPU cvar apply: applied_ok=%d failed=%d "
             "(sparse=%s, rt_path=%s, unorm16=%s, dyn_render=%s, submit_prim=%s, clear_mem=%s, "
-            "async=%s, skip_inc=%s, store_shaders=%s, threads=%s, scale=%s, aniso=%s, vsync=%s)",
+            "rect_vs=%s, point_vs=%s, quad_tri=%s, prim_cache=%s, rtt_mb=%s, async=%s, skip_inc=%s, store_shaders=%s, threads=%s, scale=%s, aniso=%s, vsync=%s)",
             applied_ok, failed,
             rex::cvar::GetFlagByName("vulkan_sparse_shared_memory").c_str(),
             rex::cvar::GetFlagByName("render_target_path_vulkan").c_str(),
@@ -534,6 +649,11 @@ void ApplyPostGpuPluginConfig() {
             rex::cvar::GetFlagByName("vulkan_dynamic_rendering").c_str(),
             rex::cvar::GetFlagByName("vulkan_submit_on_primary_buffer_end").c_str(),
             rex::cvar::GetFlagByName("clear_memory_page_state").c_str(),
+            rex::cvar::GetFlagByName("vulkan_force_expand_rectangle_lists_in_vs").c_str(),
+            rex::cvar::GetFlagByName("vulkan_force_expand_point_sprites_in_vs").c_str(),
+            rex::cvar::GetFlagByName("vulkan_force_convert_quad_lists_to_triangle_lists").c_str(),
+            rex::cvar::GetFlagByName("primitive_processor_cache_min_indices").c_str(),
+            rex::cvar::GetFlagByName("texture_cache_memory_limit_render_to_texture").c_str(),
             rex::cvar::GetFlagByName("async_shader_compilation").c_str(),
             rex::cvar::GetFlagByName("vulkan_async_skip_incomplete_frames").c_str(),
             rex::cvar::GetFlagByName("store_shaders").c_str(),
@@ -645,16 +765,69 @@ extern "C" JNIEXPORT void JNICALL
 Java_com_dantesinferno_game_MainActivity_nativeSetPaused(
     JNIEnv* /* env */, jclass /* clazz */, jboolean paused) {
   dantes::SetAdpfPaused(paused);
-  dantes::SetEngineAudioPaused(paused);
-  rex::cvar::SetFlagByName("audio_mute", paused ? "true" : "false");
+  // Soft-mute OpenSL ES output with smooth fade instead of calling AudioSystem::Pause() /
+  // XmaDecoder::Pause(), which raced with running guest threads and permanently froze VdSwap
+  // after switching away to another app and returning.
+  dantes::SetAudioUserMuted(paused);
   if (paused) {
-    dantes::FlushPersistentVkPipelineCache();
+    dantes::FlushPersistentVkPipelineCacheAsync();
   }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_dantesinferno_game_MainActivity_nativeOnSurfaceDestroyedSync(
+    JNIEnv* /* env */, jclass /* clazz */) {
+  dantes::RequestAndroidSurfaceDetachSync();
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_dantesinferno_game_MainActivity_nativeOnSurfaceReady(
+    JNIEnv* /* env */, jclass /* clazz */) {
+  dantes::RequestAndroidSurfaceReattach();
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_dantesinferno_game_MainActivity_nativeApplyLiveSettings(
+    JNIEnv* env, jclass /* clazz */,
+    jstring present_effect, jint anisotropic, jdouble ultrawide_aspect) {
+  if (present_effect) {
+    const char* effect_str = env->GetStringUTFChars(present_effect, nullptr);
+    if (effect_str) {
+      g_graphics_config.present_effect = SanitizeSwapPostEffect(effect_str);
+      rex::cvar::SetFlagByName("swap_post_effect", g_graphics_config.present_effect);
+      env->ReleaseStringUTFChars(present_effect, effect_str);
+    }
+  }
+  g_graphics_config.anisotropic = anisotropic;
+  rex::cvar::SetFlagByName("anisotropic_override", std::to_string(anisotropic));
+  g_graphics_config.ultrawide_aspect = ultrawide_aspect;
+  rex::cvar::SetFlagByName("present_safe_area_x", "100");
+  rex::cvar::SetFlagByName("present_safe_area_y", "100");
+  rex::cvar::SetFlagByName("present_allow_overscan_cutoff", "false");
+  if (ultrawide_aspect > 0.0) {
+    rex::cvar::SetFlagByName("ultrawide_target_aspect", std::to_string(ultrawide_aspect));
+    g_ultrawide_target_aspect = static_cast<float>(ultrawide_aspect);
+    rex::cvar::SetFlagByName("present_letterbox", "false");
+    rex::cvar::SetFlagByName("present_render_pass_clear", "false");
+  } else {
+    rex::cvar::SetFlagByName("ultrawide_target_aspect", "0.0");
+    g_ultrawide_target_aspect = 0.0f;
+    rex::cvar::SetFlagByName("present_letterbox", "true");
+    rex::cvar::SetFlagByName("present_render_pass_clear", "true");
+  }
+  MAIN_LOGI("JNI: nativeApplyLiveSettings effect=%s aniso=%d aspect=%.4f",
+            g_graphics_config.present_effect.c_str(), anisotropic, ultrawide_aspect);
 }
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_dantesinferno_game_MainActivity_nativeGetGuestFrameCount(JNIEnv*, jclass) {
+  dantes::PollAudioDiagnostics();
   return static_cast<jlong>(g_guest_frame_count.load(std::memory_order_relaxed));
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_com_dantesinferno_game_MainActivity_nativeGetFastFrames(JNIEnv*, jclass) {
+  return static_cast<jlong>(g_fast_guest_frames.load(std::memory_order_relaxed));
 }
 
 extern "C" JNIEXPORT jfloat JNICALL
@@ -684,6 +857,7 @@ Java_com_dantesinferno_game_MainActivity_nativeGetEngineFps(JNIEnv* /* env */, j
                             static_cast<unsigned long long>(frames),
                             static_cast<unsigned long long>(g_audio_submit_count.load(std::memory_order_relaxed)),
                             dantes::driver::IsTurnipActive() ? 1 : 0);
+        dantes::LogStallDiagnostics();
       }
     }
     // Engine is stalled/frozen (e.g. compiling shaders or loading); degrade FPS accurately

@@ -30,18 +30,17 @@ Unlike traditional emulators or JIT runtimes, static recompilation translates th
 
 ---
 
-## ✨ What's New in `v1.0.18`
+## ✨ What's New in `v1.0.28`
 
-### 🚀 Deep Engine & Performance Optimizations
-- **Native Android ADPF (`APerformanceHintSession`) + `GameManager.setGameState`**: registers the exact Linux TIDs of `Presentation`, `GPU Commands`, `Main XThread`, and `SDLThread` with Android's PowerHAL so mobile SoCs boost Big/Prime clocks instead of idling at low frequencies during heavy 3D combat.
-- **Direct Linux `futex` CPU↔GPU Wakeups**: replaces blind microsecond sleep polling between `Presentation` and `GPU Commands` (`FastGuestFenceSpinWaitFixed` + `HookedVkQueueSubmit` + `HookedGpuExecuteInterrupt`) with ~5 µs `FUTEX_WAIT_PRIVATE`/`FUTEX_WAKE_PRIVATE` wakeups.
-- **Vulkan & Xenos SharedMemory Pipeline Fixes**:
-  - `clear_memory_page_state = false` — stops wiping valid GPU shared-memory page state every submit while keeping ARM64 `ESR_EL1` write-watch tracking active.
-  - `vulkan_submit_on_primary_buffer_end = false` — batches frame draws to avoid mid-frame tile/GMEM flushes on mobile Adreno GPUs.
-  - `VK_SUBOPTIMAL_KHR` swapchain storm suppression on Android landscape surfaces.
-  - Persistent disk-backed `VkPipelineCache` (`/files/shader_cache`) + decoupled async shader compilation (`async_shader_compilation = true`, `vulkan_async_skip_incomplete_frames = false`) pinned to LITTLE cores (`0..3`) so new areas do not stall or skip frames.
-- **Event-Driven `RexTimerQueue`**: replaces the 1,000 Hz `disruptorplus` spin-wait loop (which burned 10–13% Big-core CPU in kernel sysfs opens) with an event-driven `condition_variable` pinned to LITTLE cores.
-- **Underrun-Free Audio**: OpenSL ES `512`-frame stereo pipeline (`nice -18`) with `RwAudioCore Dac` isolated to cores `0..5` so DSP bursts never preempt `Presentation` or `GPU Commands` off Prime/Big cores.
+### 🚀 Deep Engine, Vulkan GPU & Audio Optimizations
+- **Adreno TBDR `VkCmdBatcher` v2 + HW GPU Timestamps**: coalesces split `VkRenderPass` chains across mid-pass compute bindings and resident texture uploads (`LoadTextureDataFromResidentMemoryImpl`) with strict `ImageView`/`Framebuffer`/`DescriptorSet` hazard tracking, slashing Adreno GMEM tile flushes and adding non-blocking hardware GPU frame profiling (`VK_QUERY_TYPE_TIMESTAMP`).
+- **Full Native ARM64 `RwAudioCore Dac` DSP Acceleration**: replaces all 12 hot PowerPC software audio DSP kernels (PCM16/F32 channel mixers + Chamberlin SVF filters) with native AArch64 FMA fast paths, paired with `audio_maxqframes = 48` (~256 ms reserve) and OpenSL ES `512`-frame playback to keep combat and late cutscenes glitch-free.
+- **Native Android ADPF (`APerformanceHintSession`) + `GameManager.setGameState` + Direct `futex` Sync**: keeps Big/Prime CPU clocks boosted and eliminates blind CPU↔GPU fence/VBlank sleep stalls (`FastGuestFenceSpinWaitFixed` + `HookedVkQueueSubmit` + `HookedGpuExecuteInterrupt`).
+- **Vulkan & Xenos Pipeline Stability**: `clear_memory_page_state = false`, `vulkan_submit_on_primary_buffer_end = false`, `VK_SUBOPTIMAL_KHR` suppression, edge-to-edge fullscreen (`present_safe_area = 100`), persistent `VkPipelineCache`, async shader compilation on LITTLE cores, and event-driven `RexTimerQueue`.
+
+### 🛡️ Stability & Lifecycle Fixes
+- **No Freeze on App Switch / Launcher Return**: replaces `AudioSystem::Pause()`/`XmaDecoder::Pause()` races with smooth soft-mute fading (`SetAudioUserMuted`) + async pipeline cache flush, and cleanly detaches/reattaches the Vulkan surface when switching apps or returning from the launcher.
+- **Lag-Free & Crash-Free Hardware Volume Keys**: prevents transient HyperOS/Android volume overlays from triggering `SDLActivity.nativePause()` swapchain teardowns, routing `VOLUME_UP`/`DOWN`/`MUTE` directly to `AudioManager.STREAM_MUSIC`.
 
 ### 🎮 2 Curated Performance Profiles (Mid-High & Flagship)
 Switch directly from the launcher in **1 tap**:
@@ -49,8 +48,9 @@ Switch directly from the launcher in **1 tap**:
 2. **Quality · 1080p (Flagship Devices)**: crisp 1080p output with enlarged `768/1024 MB` texture cache and 120 Hz display cadence.
 
 ### ⚔️ Redesigned Launcher & Minimalist "Etched Sigil" HUD
-- Full-bleed launcher with 1-tap profile selector and multi-language Android UI (**English**, **Español**, **Русский**).
-- Brand-new **Etched Templar Sigil** touch HUD (`DanteSigilButtonView`): smoked glass (~88% transparent), fine antique-gold/crimson hairlines, custom Death's Scythe / Double Cleave / Flared Templar Cross / Winged Ascend glyphs, faceted gothic lancet triggers, floating astral analog sticks, unified single-contour Crusader Cross D-Pad, borderless FPS readout, and a single discreet top-left pause sigil (HUD Editor & Hide Controls inside Pause).
+- **Unified Sliding Ability Button (`LB`)**: tap/hold for magic HUD or swipe in 4 directions (`Y`/`B`/`A`/`X`) with floating radial indicator to cast magic combos in one fluid thumb gesture.
+- **Crisp Xbox Key Badges & Quick Toggle**: circular Xbox key badges on every button, always-accessible top-left HUD visibility toggle, and reliable Pause → Launcher → Resume flow.
+- **Rock-Solid Multitouch & 220% Scaling**: per-control `activePointerId` tracking + vanished-pointer safety release (`releaseAllInputs()` on pause/focus loss) stops stuck sticks/buttons, enlarged invisible touch halos improve ergonomics without bloating visuals, corrected Z-order prevents sticks from stealing `LT`/`LB` taps, and HUD editor scale now reaches **60%–220%**.
 
 ---
 

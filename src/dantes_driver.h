@@ -26,6 +26,9 @@ bool InitializeDriver();
 // Checks if Turnip driver is currently loaded and active
 bool IsTurnipActive();
 
+// Dynamically enables or disables AdrenoTools KGSL GPU Turbo (safe no-op if Turnip is inactive)
+void SetGpuTurbo(bool enable);
+
 // Cleanup on shutdown
 void ShutdownDriver();
 

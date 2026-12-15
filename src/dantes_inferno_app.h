@@ -341,6 +341,9 @@ class DantesInfernoApp : public rex::ReXApp {
     rex::cvar::SetFlagByName("native_2x_msaa", "false");
     rex::cvar::SetFlagByName("occlusion_query_enable", "false");
     rex::cvar::SetFlagByName("query_occlusion_fake_sample_count", "1000");
+    rex::cvar::SetFlagByName("present_safe_area_x", "100");
+    rex::cvar::SetFlagByName("present_safe_area_y", "100");
+    rex::cvar::SetFlagByName("present_allow_overscan_cutoff", "false");
 #else
     rex::cvar::SetFlagByName("mnk_mode", "true");
     rex::cvar::SetFlagByName("mnk_mouse", "true");
@@ -377,6 +380,7 @@ class DantesInfernoApp : public rex::ReXApp {
       g_ultrawide_target_aspect = static_cast<float>(target_aspect);
       if (target_aspect >= 1.7778) {
         rex::cvar::SetFlagByName("present_letterbox", "false");
+        rex::cvar::SetFlagByName("present_render_pass_clear", "false");
         REXLOG_INFO("ULTRAWIDE: target_aspect={:.4f}, present_letterbox disabled",
                     target_aspect);
       } else {

@@ -930,6 +930,9 @@ class SDLGenericMotionListener_API29 extends SDLGenericMotionListener_API26 {
             return SDL_PEN_DEVICE_TYPE_UNKNOWN;
         }
 
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return super.getPenDeviceType(penDevice);
+        }
         return penDevice.isExternal() ? SDL_PEN_DEVICE_TYPE_INDIRECT : SDL_PEN_DEVICE_TYPE_DIRECT;
     }
 }

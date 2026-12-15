@@ -166,12 +166,14 @@
     <string name="section_virtual_controls">CONTROLES VIRTUAIS NA TELA</string>
     <string name="label_show_touch_controls">Exibir Controles Touch</string>
     <string name="desc_show_touch_controls">Desative caso utilize controle Bluetooth ou USB-C.</string>
-    <string name="label_controller_opacity">Opacidade dos Controles:</string>
+    <string name="label_controller_opacity">Opacidade dos controles</string>
     <string name="section_stability_perf">ESTABILIDADE E DESEMPENHO</string>
     <string name="label_disable_logs">Desativar Logs em Disco (Zero Stutters)</string>
     <string name="desc_disable_logs">Desativa gravação de logs e validação de GPU, eliminando travamentos.</string>
     <string name="label_fps_counter">Contador de FPS em Tempo Real</string>
-    <string name="desc_fps_counter">Exibe o HUD no centro superior com os FPS reais e tempo de quadro (ms).</string>
+    <string name="desc_fps_counter">Mostra FPS e tempo médio por quadro. Na pausa, veja a média e o pior intervalo das últimas 30 amostras.</string>
+    <string name="session_output_pending">Atual %1$s · Ao reiniciar %2$s · ≤ %3$d FPS</string>
+    <string name="pause_frame_stats">%1$s · Limite %2$d FPS · Últimos %3$d s\nMédia %4$.1f FPS · Pior intervalo %5$.1f FPS</string>
     <string name="label_fps_opacity">Opacidade do Contador FPS:</string>
     <string name="section_graphics_vulkan">CONFIGURAÇÕES GRÁFICAS (VULKAN)</string>
     <string name="label_resolution_scale">Escala de Resolução:</string>
@@ -215,11 +217,11 @@
 
     <string name="section_perf_profile">DESEMPENHO E IDIOMA</string>
     <string name="label_perf_profile">Perfil de Desempenho:</string>
-    <string name="desc_perf_profile">Dois perfis otimizados para gama média-alta e alta: shaders assíncronos sem travamentos, 120 Hz e aniso 0x para máximos FPS.</string>
+    <string name="desc_perf_profile">Equilibrado usa saída 720p e Qualidade usa saída 1080p. Ambos mantêm shaders assíncronos e filtragem leve.</string>
     <string name="label_fps_limit">Meta de FPS e Guardião Térmico:</string>
-    <string name="desc_fps_limit">Auto mantém 60 FPS sem pausas artificiais e ativa 30 FPS nativos apenas em calor severo.</string>
+    <string name="desc_fps_limit">Auto busca 60 FPS e reduz para 40 sob carga prolongada ou calor moderado. Com calor intenso, reduz para 30. Em 90 Hz prioriza 45 FPS.</string>
     <string-array name="fps_limit_options">
-        <item>Auto · Até 60 FPS (Recomendado)</item>
+        <item>Auto · Até 60 FPS</item>
         <item>Estável · 45 FPS</item>
         <item>Fixo · 40 FPS (Cadência 120 Hz)</item>
         <item>Máximo · 60 FPS (Sem redução térmica)</item>
@@ -243,17 +245,17 @@
     <string name="hud_lbl_heavy">FORTE</string>
     <string name="hud_lbl_cross">CRUZ</string>
     <string name="hud_lbl_jump">PULO</string>
-    <string name="hud_lbl_block">BLOQ · LT</string>
-    <string name="hud_lbl_magic">MAGIA · LB</string>
-    <string name="hud_lbl_grab">AGARRAR · RT</string>
-    <string name="hud_lbl_use">USAR · RB</string>
+    <string name="hud_lbl_block">BLOQ</string>
+    <string name="hud_lbl_magic">MAGIA</string>
+    <string name="hud_lbl_grab">AGARRAR</string>
+    <string name="hud_lbl_use">USAR</string>
     <string name="hud_lbl_dodge">ESQUIVA / CAM</string>
     <string name="hud_lbl_move">MOVER</string>
 
     <string name="pause_menu_title">DANTE\'S INFERNO</string>
     <string name="pause_menu_subtitle">Menu Rápido · O jogo continua em memória</string>
     <string name="pause_resume_game">▶ Retomar Partida</string>
-    <string name="pause_send_start">⏸ Pausa / Inventário do Jogo (START)</string>
+    <string name="pause_send_start">⏸ Pausa / Inventário do Jogo</string>
     <string name="pause_edit_hud">✎ Personalizar HUD (Posição e Tamanho)</string>
     <string name="pause_toggle_controls">Ocultar / Mostrar Botões na Tela</string>
     <string name="pause_cam_swipe">Câmera Tátil por Deslize</string>
@@ -263,10 +265,10 @@
 
     <string name="editor_banner_title">EDITOR DE HUD PERSONALIZADO</string>
     <string name="editor_banner_hint">Arraste qualquer botão e ajuste o tamanho individualmente</string>
-    <string name="editor_selected_fmt">Selecionado: %1$s (%2$d%%)</string>
-    <string name="editor_tap_hint">Toque em qualquer botão para redimensionar</string>
+    <string name="editor_selected_fmt">%1$s  ·  %2$d%%</string>
+    <string name="editor_tap_hint">Arraste um ícone para movê-lo</string>
     <string name="editor_reset_btn">↺ Redefinir</string>
-    <string name="editor_done_btn">✔ Concluir</string>
+    <string name="editor_done_btn">Salvar</string>
     <string name="editor_saved_toast">Layout do HUD salvo</string>
     <string name="battery_guard">Reduzir 1080p → 720p se a bateria passar de 42.5 °C</string>
     <string name="native_output">Tela</string>
@@ -284,4 +286,28 @@
     <string name="tab_graphics">Gráficos</string>
     <string name="tab_controls">Controles</string>
     <string name="tab_storage">Arquivos</string>
+    <string name="hud_cancel_symbol" translatable="false">×</string>
+    <string name="hud_fps_placeholder" translatable="false">— FPS</string>
+    <string name="hud_frametime_placeholder" translatable="false">— ms</string>
+    <string name="touch_fps_hud">FPS</string>
+    <string name="touch_hud_pause">Pausa</string>
+    <string name="touch_hud_edit">Editar controles</string>
+    <string name="touch_hud_toggle">Mostrar controles</string>
+    <string name="touch_btn_lt">Bloquear</string>
+    <string name="touch_btn_lb">Magia</string>
+    <string name="touch_btn_rt">Agarrar</string>
+    <string name="touch_btn_rb">Interagir</string>
+    <string name="touch_stick_left">Movimento</string>
+    <string name="touch_dpad">Direções</string>
+    <string name="touch_btn_l3">Pressão esquerda</string>
+    <string name="touch_btn_select">Voltar</string>
+    <string name="touch_btn_start">Inventário</string>
+    <string name="touch_btn_r3">Pressão direita</string>
+    <string name="touch_stick_right">Esquivar e girar</string>
+    <string name="touch_btn_y">Ataque forte</string>
+    <string name="touch_btn_x">Ataque rápido</string>
+    <string name="touch_btn_b">Cruz</string>
+    <string name="touch_btn_a">Pular</string>
+    <string name="touch_size">Tamanho</string>
+    <string name="touch_opacity">Opacidade %1$d%%</string>
 </resources>

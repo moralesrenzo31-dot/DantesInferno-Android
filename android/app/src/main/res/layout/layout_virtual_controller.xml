@@ -6,81 +6,6 @@
     android:clipChildren="false"
     android:clipToPadding="false">
 
-    <!-- Borderless Etched FPS Readout (Zero pill box / zero sticker look) -->
-    <LinearLayout
-        android:id="@+id/hud_fps_container"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_alignParentTop="true"
-        android:layout_centerHorizontal="true"
-        android:layout_marginTop="6dp"
-        android:gravity="center"
-        android:orientation="horizontal"
-        android:paddingStart="6dp"
-        android:paddingEnd="6dp"
-        android:visibility="gone">
-
-        <TextView
-            android:id="@+id/tv_hud_fps"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:fontFamily="monospace"
-            android:letterSpacing="0.04"
-            android:shadowColor="#E6000000"
-            android:shadowDx="0"
-            android:shadowDy="1"
-            android:shadowRadius="3"
-            android:text="60 FPS"
-            android:textColor="#E2C78E"
-            android:textSize="10.5sp"
-            android:textStyle="bold" />
-
-        <TextView
-            android:id="@+id/tv_hud_frametime"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
-            android:fontFamily="monospace"
-            android:shadowColor="#E6000000"
-            android:shadowDx="0"
-            android:shadowDy="1"
-            android:shadowRadius="3"
-            android:text="16 ms"
-            android:textColor="#B8A994"
-            android:textSize="9.5sp" />
-    </LinearLayout>
-
-    <!-- Single Minimalist Top-Left Templar Pause Sigil (Edit & Hide live inside Pause Menu) -->
-    <com.dantesinferno.game.DanteSigilButtonView
-        android:id="@+id/btn_hud_pause"
-        android:layout_width="30dp"
-        android:layout_height="30dp"
-        android:layout_alignParentStart="true"
-        android:layout_alignParentTop="true"
-        android:layout_marginStart="98dp"
-        android:layout_marginTop="12dp" />
-
-    <!-- Ghost Quick-Restore Eye Sigil (Shown ONLY when controls are hidden) -->
-    <com.dantesinferno.game.DanteSigilButtonView
-        android:id="@+id/btn_hud_toggle"
-        android:layout_width="30dp"
-        android:layout_height="30dp"
-        android:layout_alignParentStart="true"
-        android:layout_alignParentTop="true"
-        android:layout_marginStart="136dp"
-        android:layout_marginTop="12dp"
-        android:visibility="gone" />
-
-    <com.dantesinferno.game.DanteSigilButtonView
-        android:id="@+id/btn_hud_edit"
-        android:layout_width="30dp"
-        android:layout_height="30dp"
-        android:layout_alignParentStart="true"
-        android:layout_alignParentTop="true"
-        android:layout_marginStart="174dp"
-        android:layout_marginTop="12dp"
-        android:visibility="gone" />
-
     <!-- Virtual Controller Controls Container (Alpha kept 1.0f; per-leaf alpha avoids QHD+ saveLayer) -->
     <RelativeLayout
         android:id="@+id/layout_controls_container"
@@ -107,147 +32,214 @@
             android:clickable="true"
             android:focusable="false" />
 
-        <!-- Etched Gothic Lancet Triggers: LT (Block) & LB (Magic) -->
-        <com.dantesinferno.game.DanteSigilButtonView
-            android:id="@+id/btn_lt"
-            android:layout_width="68dp"
-            android:layout_height="28dp"
-            android:layout_alignParentStart="true"
-            android:layout_alignParentTop="true"
-            android:layout_marginStart="20dp"
-            android:layout_marginTop="12dp" />
-
-        <com.dantesinferno.game.DanteSigilButtonView
-            android:id="@+id/btn_lb"
-            android:layout_width="68dp"
-            android:layout_height="28dp"
-            android:layout_alignParentStart="true"
-            android:layout_alignParentTop="true"
-            android:layout_marginStart="20dp"
-            android:layout_marginTop="46dp" />
-
-        <!-- Etched Gothic Lancet Triggers: RT (Grab/Punish) & RB (Interact) -->
-        <com.dantesinferno.game.DanteSigilButtonView
-            android:id="@+id/btn_rt"
-            android:layout_width="68dp"
-            android:layout_height="28dp"
-            android:layout_alignParentTop="true"
-            android:layout_alignParentEnd="true"
-            android:layout_marginTop="12dp"
-            android:layout_marginEnd="20dp" />
-
-        <com.dantesinferno.game.DanteSigilButtonView
-            android:id="@+id/btn_rb"
-            android:layout_width="68dp"
-            android:layout_height="28dp"
-            android:layout_alignParentTop="true"
-            android:layout_alignParentEnd="true"
-            android:layout_marginTop="46dp"
-            android:layout_marginEnd="20dp" />
-
-        <!-- Bottom Left: Floating Astral Analog Stick & Hollow Etched Crusader D-Pad -->
+        <!-- Joysticks declared BEFORE shoulder/face buttons so enlarged sticks never steal taps -->
         <com.dantesinferno.game.VirtualJoystickView
             android:id="@+id/stick_left"
-            android:layout_width="116dp"
-            android:layout_height="116dp"
+            android:layout_width="132dp"
+            android:layout_height="132dp"
             android:layout_alignParentStart="true"
             android:layout_alignParentBottom="true"
-            android:layout_marginStart="30dp"
-            android:layout_marginBottom="20dp" />
+            android:layout_marginStart="19dp"
+            android:layout_marginBottom="15dp" />
 
-        <com.dantesinferno.game.VirtualDpadView
-            android:id="@+id/dpad"
-            android:layout_width="74dp"
-            android:layout_height="74dp"
-            android:layout_alignParentStart="true"
-            android:layout_alignParentBottom="true"
-            android:layout_marginStart="50dp"
-            android:layout_marginBottom="146dp" />
-
-        <!-- Whisper-Subtle Ghost Micro-Capsules: L3, BACK, START, R3 -->
-        <com.dantesinferno.game.DanteSigilButtonView
-            android:id="@+id/btn_select"
-            android:layout_width="42dp"
-            android:layout_height="22dp"
-            android:layout_alignParentBottom="true"
-            android:layout_marginEnd="5dp"
-            android:layout_marginBottom="8dp"
-            android:layout_toStartOf="@id/hud_center_anchor" />
-
-        <com.dantesinferno.game.DanteSigilButtonView
-            android:id="@+id/btn_start"
-            android:layout_width="42dp"
-            android:layout_height="22dp"
-            android:layout_alignParentBottom="true"
-            android:layout_marginStart="5dp"
-            android:layout_marginBottom="8dp"
-            android:layout_toEndOf="@id/hud_center_anchor" />
-
-        <com.dantesinferno.game.DanteSigilButtonView
-            android:id="@+id/btn_l3"
-            android:layout_width="28dp"
-            android:layout_height="22dp"
-            android:layout_alignParentBottom="true"
-            android:layout_marginEnd="5dp"
-            android:layout_marginBottom="8dp"
-            android:layout_toStartOf="@id/btn_select" />
-
-        <com.dantesinferno.game.DanteSigilButtonView
-            android:id="@+id/btn_r3"
-            android:layout_width="28dp"
-            android:layout_height="22dp"
-            android:layout_alignParentBottom="true"
-            android:layout_marginStart="5dp"
-            android:layout_marginBottom="8dp"
-            android:layout_toEndOf="@id/btn_start" />
-
-        <!-- Right Analog Stick (Discreet Dodge / Evade Ring) -->
         <com.dantesinferno.game.VirtualJoystickView
             android:id="@+id/stick_right"
+            android:layout_width="84dp"
+            android:layout_height="84dp"
+            android:layout_alignParentEnd="true"
+            android:layout_alignParentBottom="true"
+            android:layout_marginEnd="222dp"
+            android:layout_marginBottom="17dp" />
+
+        <com.dantesinferno.game.DanteSigilButtonView
+            android:id="@+id/btn_lt"
+            android:layout_width="66dp"
+            android:layout_height="66dp"
+            android:layout_alignParentStart="true"
+            android:layout_alignParentBottom="true"
+            android:layout_marginStart="156dp"
+            android:layout_marginBottom="21dp" />
+
+        <com.dantesinferno.game.SlidingAbilityButtonView
+            android:id="@+id/btn_lb"
             android:layout_width="70dp"
             android:layout_height="70dp"
-            android:layout_alignParentEnd="true"
+            android:layout_alignParentStart="true"
             android:layout_alignParentBottom="true"
-            android:layout_marginEnd="202dp"
-            android:layout_marginBottom="36dp" />
-
-        <!-- Etched Dante's Inferno Combat Sigils (Ergonomic QTE Arc, Primary Scythe X Anchor) -->
-        <com.dantesinferno.game.DanteSigilButtonView
-            android:id="@+id/btn_y"
-            android:layout_width="52dp"
-            android:layout_height="52dp"
-            android:layout_alignParentEnd="true"
-            android:layout_alignParentBottom="true"
-            android:layout_marginEnd="76dp"
-            android:layout_marginBottom="116dp" />
+            android:layout_marginStart="148dp"
+            android:layout_marginBottom="92dp" />
 
         <com.dantesinferno.game.DanteSigilButtonView
-            android:id="@+id/btn_x"
+            android:id="@+id/btn_rt"
             android:layout_width="64dp"
             android:layout_height="64dp"
             android:layout_alignParentEnd="true"
             android:layout_alignParentBottom="true"
-            android:layout_marginEnd="130dp"
-            android:layout_marginBottom="58dp" />
+            android:layout_marginEnd="156dp"
+            android:layout_marginBottom="98dp" />
+
+        <com.dantesinferno.game.DanteSigilButtonView
+            android:id="@+id/btn_rb"
+            android:layout_width="64dp"
+            android:layout_height="64dp"
+            android:layout_alignParentEnd="true"
+            android:layout_alignParentBottom="true"
+            android:layout_marginEnd="156dp"
+            android:layout_marginBottom="31dp" />
+
+        <com.dantesinferno.game.DanteSigilButtonView
+            android:id="@+id/btn_x"
+            android:layout_width="84dp"
+            android:layout_height="84dp"
+            android:layout_alignParentEnd="true"
+            android:layout_alignParentBottom="true"
+            android:layout_marginEnd="70dp"
+            android:layout_marginBottom="26dp" />
+
+        <com.dantesinferno.game.DanteSigilButtonView
+            android:id="@+id/btn_y"
+            android:layout_width="68dp"
+            android:layout_height="68dp"
+            android:layout_alignParentEnd="true"
+            android:layout_alignParentBottom="true"
+            android:layout_marginEnd="86dp"
+            android:layout_marginBottom="114dp" />
 
         <com.dantesinferno.game.DanteSigilButtonView
             android:id="@+id/btn_b"
-            android:layout_width="52dp"
-            android:layout_height="52dp"
+            android:layout_width="66dp"
+            android:layout_height="66dp"
             android:layout_alignParentEnd="true"
             android:layout_alignParentBottom="true"
-            android:layout_marginEnd="20dp"
-            android:layout_marginBottom="66dp" />
+            android:layout_marginEnd="18dp"
+            android:layout_marginBottom="110dp" />
 
         <com.dantesinferno.game.DanteSigilButtonView
             android:id="@+id/btn_a"
-            android:layout_width="52dp"
-            android:layout_height="52dp"
+            android:layout_width="66dp"
+            android:layout_height="66dp"
             android:layout_alignParentEnd="true"
             android:layout_alignParentBottom="true"
-            android:layout_marginEnd="76dp"
-            android:layout_marginBottom="14dp" />
+            android:layout_marginEnd="6dp"
+            android:layout_marginBottom="40dp" />
+
+        <com.dantesinferno.game.DanteSigilButtonView
+            android:id="@+id/btn_select"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_alignParentEnd="true"
+            android:layout_alignParentTop="true"
+            android:layout_marginEnd="59dp"
+            android:layout_marginTop="5dp" />
+
+        <com.dantesinferno.game.DanteSigilButtonView
+            android:id="@+id/btn_start"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_alignParentEnd="true"
+            android:layout_alignParentTop="true"
+            android:layout_marginEnd="10dp"
+            android:layout_marginTop="5dp" />
+
+        <com.dantesinferno.game.DanteSigilButtonView
+            android:id="@+id/btn_l3"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_alignParentEnd="true"
+            android:layout_alignParentTop="true"
+            android:layout_marginEnd="157dp"
+            android:layout_marginTop="5dp" />
+
+        <com.dantesinferno.game.DanteSigilButtonView
+            android:id="@+id/btn_r3"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_alignParentEnd="true"
+            android:layout_alignParentTop="true"
+            android:layout_marginEnd="108dp"
+            android:layout_marginTop="5dp" />
+
+        <!-- Floating 4-way Ability Slide Wheel (GONE when idle = zero HWUI cost) -->
+        <com.dantesinferno.game.AbilityWheelOverlayView
+            android:id="@+id/ability_wheel_overlay"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:visibility="gone" />
+
     </RelativeLayout>
+
+    <!-- Compact performance readout -->
+    <LinearLayout
+        android:id="@+id/hud_fps_container"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_alignParentTop="true"
+        android:layout_centerHorizontal="true"
+        android:layout_marginTop="8dp"
+        android:background="@drawable/bg_hud_fps_pill"
+        android:gravity="center"
+        android:orientation="horizontal"
+        android:paddingStart="9dp"
+        android:paddingTop="3dp"
+        android:paddingEnd="9dp"
+        android:paddingBottom="3dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/tv_hud_fps"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minWidth="46dp"
+            android:gravity="center"
+            android:maxLines="1"
+            android:fontFamily="monospace"
+            android:letterSpacing="0.04"
+            android:text="@string/hud_fps_placeholder"
+            android:textColor="#E2C78E"
+            android:textSize="11sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tv_hud_frametime"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:minWidth="38dp"
+            android:gravity="center"
+            android:maxLines="1"
+            android:fontFamily="monospace"
+            android:text="@string/hud_frametime_placeholder"
+            android:textColor="#B8A994"
+            android:textSize="11sp" />
+    </LinearLayout>
+
+        <com.dantesinferno.game.DanteSigilButtonView
+            android:id="@+id/btn_hud_pause"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_alignParentStart="true"
+            android:layout_alignParentTop="true"
+            android:layout_marginStart="12dp"
+            android:layout_marginTop="5dp" />
+
+        <com.dantesinferno.game.DanteSigilButtonView
+            android:id="@+id/btn_hud_edit"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_alignParentStart="true"
+            android:layout_alignParentTop="true"
+            android:layout_marginStart="61dp"
+            android:layout_marginTop="5dp" />
+
+        <com.dantesinferno.game.DanteSigilButtonView
+            android:id="@+id/btn_hud_toggle"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
+            android:layout_alignParentStart="true"
+            android:layout_alignParentTop="true"
+            android:layout_marginStart="110dp"
+            android:layout_marginTop="5dp"
+            android:visibility="visible" />
 
     <!-- HUD Interactive Editor Toolbar -->
     <LinearLayout
@@ -256,8 +248,8 @@
         android:layout_height="wrap_content"
         android:layout_alignParentTop="true"
         android:layout_centerHorizontal="true"
-        android:layout_marginTop="44dp"
-        android:background="@drawable/bg_card_dark"
+        android:layout_marginTop="56dp"
+        android:background="@drawable/bg_touch_editor"
         android:clickable="true"
         android:gravity="center_vertical"
         android:orientation="vertical"
@@ -267,68 +259,111 @@
         android:paddingBottom="10dp"
         android:visibility="gone">
 
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
+        <View
+            android:layout_width="36dp"
+            android:layout_height="2dp"
             android:layout_gravity="center_horizontal"
-            android:fontFamily="serif"
-            android:letterSpacing="0.08"
-            android:text="@string/editor_banner_title"
-            android:textColor="#D4A762"
-            android:textSize="12sp"
-            android:textStyle="bold" />
-
+            android:background="#B69868" />
         <TextView
             android:id="@+id/tv_editor_selected"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="center_horizontal"
-            android:layout_marginTop="2dp"
+            android:layout_width="match_parent"
+            android:layout_height="32dp"
+            android:gravity="center"
             android:text="@string/editor_tap_hint"
-            android:textColor="#C4B5A0"
-            android:textSize="11sp" />
+            android:textColor="#FFE1AA"
+            android:textStyle="bold"
+            android:textSize="13sp" />
 
         <LinearLayout
-            android:layout_width="320dp"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_width="266dp"
+            android:layout_height="40dp"
             android:gravity="center_vertical"
             android:orientation="horizontal">
-
+            <TextView
+                android:layout_width="101dp"
+                android:layout_height="wrap_content"
+                android:text="@string/touch_size"
+                android:textColor="#E7D7C3"
+                android:textSize="12sp" />
             <SeekBar
                 android:id="@+id/seekbar_editor_scale"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="match_parent"
                 android:layout_weight="1"
-                android:max="100"
+                android:progressTint="#EBA761"
+                android:thumbTint="#FFD79A"
+                android:contentDescription="@string/touch_size"
+                android:max="160"
                 android:progress="40" />
-
+        </LinearLayout>
+        <LinearLayout
+            android:layout_width="266dp"
+            android:layout_height="40dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+            <TextView
+                android:id="@+id/tv_touch_opacity"
+                android:layout_width="101dp"
+                android:layout_height="wrap_content"
+                android:textColor="#E7D7C3"
+                android:textSize="12sp" />
+            <SeekBar
+                android:id="@+id/seekbar_touch_opacity"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:progressTint="#EBA761"
+                android:thumbTint="#FFD79A"
+                android:contentDescription="@string/label_controller_opacity"
+                android:max="3" />
+        </LinearLayout>
+        <LinearLayout
+            android:layout_width="266dp"
+            style="?android:attr/buttonBarStyle"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="5dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
             <Button
-                android:id="@+id/btn_editor_reset"
-                android:layout_width="wrap_content"
-                android:layout_height="32dp"
-                android:layout_marginStart="6dp"
+                style="?android:attr/buttonBarButtonStyle"
+                android:paddingStart="2dp"
+                android:paddingEnd="2dp"
+                android:id="@+id/btn_editor_cancel"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
                 android:background="@drawable/inferno_action"
-                android:paddingStart="10dp"
-                android:paddingEnd="10dp"
+                android:contentDescription="@android:string/cancel"
+                android:text="@string/hud_cancel_symbol"
+                android:textColor="#FAE8D6"
+                android:textSize="20sp" />
+            <Button
+                style="?android:attr/buttonBarButtonStyle"
+                android:paddingStart="2dp"
+                android:paddingEnd="2dp"
+                android:id="@+id/btn_editor_reset"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1.35"
+                android:layout_marginStart="5dp"
+                android:background="@drawable/inferno_action"
                 android:text="@string/editor_reset_btn"
                 android:textAllCaps="false"
-                android:textColor="#E06459"
-                android:textSize="11sp" />
-
+                android:textColor="#EDAA8B"
+                android:textSize="12sp" />
             <Button
+                style="?android:attr/buttonBarButtonStyle"
+                android:paddingStart="2dp"
+                android:paddingEnd="2dp"
                 android:id="@+id/btn_editor_done"
-                android:layout_width="wrap_content"
-                android:layout_height="32dp"
-                android:layout_marginStart="6dp"
+                android:layout_width="0dp"
+                android:layout_height="48dp"
+                android:layout_weight="1"
+                android:layout_marginStart="5dp"
                 android:background="@drawable/inferno_play"
-                android:paddingStart="12dp"
-                android:paddingEnd="12dp"
                 android:text="@string/editor_done_btn"
                 android:textAllCaps="false"
-                android:textColor="#F4E7D1"
-                android:textSize="11sp"
-                android:textStyle="bold" />
+                android:textColor="#FFF0D4"
+                android:textSize="12sp" />
         </LinearLayout>
     </LinearLayout>
 
@@ -381,6 +416,16 @@
                     android:text="@string/pause_menu_subtitle"
                     android:textColor="#A89884"
                     android:textSize="11sp" />
+
+                <TextView
+                    android:id="@+id/pause_frame_summary"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="10dp"
+                    android:gravity="center"
+                    android:textColor="#E2C78E"
+                    android:textSize="11sp"
+                    android:visibility="gone" />
 
                 <Button
                     android:id="@+id/btn_pause_resume"

@@ -14,6 +14,9 @@
 #include <thread>
 #if defined(__ANDROID__)
 #include <android/log.h>
+#include "android_frame_policy.h"
+#include "android_audio_policy.h"
+namespace dantes { void ObserveMixedBlock(bool silent) noexcept; }
 #include <sched.h>
 #include <time.h>
 #endif
@@ -22,6 +25,11 @@
 inline std::atomic<float> g_guest_fps{0.0f};
 inline std::atomic<float> g_guest_frametime_ms{0.0f};
 inline std::atomic<uint64_t> g_guest_frame_count{0};
+#if defined(__ANDROID__)
+inline std::atomic<uint32_t> g_long_guest_frames{0}, g_peak_guest_us{0};
+#endif
+// Count frames that completed work within a 60 Hz budget before the optional 40 FPS sleep.
+inline std::atomic<uint64_t> g_fast_guest_frames{0};
 inline std::atomic<uint64_t> g_audio_submit_count{0};
 inline std::atomic<int> g_target_fps_limit{40};
 inline std::atomic<int64_t> g_last_swap_ns{0};
@@ -212,6 +220,9 @@ inline void FastAudioDeinterleave256x6(uint32_t src_addr, uint32_t dst_addr, uin
 #endif
   const uint32_t* __restrict src = reinterpret_cast<const uint32_t*>(base + src_addr + src_off);
   uint32_t* __restrict dst = reinterpret_cast<uint32_t*>(base + dst_addr + dst_off);
+#if defined(__ANDROID__)
+  dantes::ObserveMixedBlock(dantes::pcm::Deinterleave(src, dst));
+#else
   uint32_t* __restrict c0 = dst + 0 * 256;
   uint32_t* __restrict c1 = dst + 1 * 256;
   uint32_t* __restrict c2 = dst + 2 * 256;
@@ -227,6 +238,7 @@ inline void FastAudioDeinterleave256x6(uint32_t src_addr, uint32_t dst_addr, uin
     c5[i] = src[5];
     src += 6;
   }
+#endif
   g_audio_submit_count.fetch_add(1, std::memory_order_relaxed);
 }
 
@@ -332,18 +344,29 @@ inline void OnGuestVdSwap() {
   if (fps_cap > 0 && fps_cap < 60 && fps_cap != 30) {
     const auto frame_dur = std::chrono::nanoseconds(1000000000LL / fps_cap);
     const auto pre_now = std::chrono::steady_clock::now();
+    if (fps_cap == 40) {
+      const int64_t previous = g_last_swap_ns.load(std::memory_order_relaxed);
+      const int64_t work_ns =
+          std::chrono::duration_cast<std::chrono::nanoseconds>(pre_now.time_since_epoch()).count() - previous;
+      if (previous > 0 && work_ns > 0 && work_ns <= 16666667LL) {
+        g_fast_guest_frames.fetch_add(1, std::memory_order_relaxed);
+      }
+    }
     if (g_next_frame_deadline.time_since_epoch().count() > 0 && pre_now < g_next_frame_deadline) {
       std::this_thread::sleep_until(g_next_frame_deadline);
     }
     const auto after_sleep = std::chrono::steady_clock::now();
-    if (g_next_frame_deadline.time_since_epoch().count() == 0 ||
-        after_sleep > g_next_frame_deadline + (frame_dur * 3)) {
-      g_next_frame_deadline = after_sleep + frame_dur;
-    } else {
-      // Smooth phase advance: clamp to max(deadline + frame_dur, after_sleep) so small
-      // overruns never reset to after_sleep + frame_dur and trigger a double-wait.
-      g_next_frame_deadline = std::max(g_next_frame_deadline + frame_dur, after_sleep);
-    }
+#if defined(__ANDROID__)
+    using Ns = std::chrono::nanoseconds;
+    const auto due = std::chrono::duration_cast<Ns>(g_next_frame_deadline.time_since_epoch()).count();
+    const auto actual = std::chrono::duration_cast<Ns>(after_sleep.time_since_epoch()).count();
+    g_next_frame_deadline = std::chrono::steady_clock::time_point(
+        Ns(dantes::timing::NextDeadlineNs(due, actual, frame_dur.count())));
+#else
+    g_next_frame_deadline = g_next_frame_deadline.time_since_epoch().count() == 0 ||
+        after_sleep > g_next_frame_deadline + frame_dur * 3
+        ? after_sleep + frame_dur : std::max(g_next_frame_deadline + frame_dur, after_sleep);
+#endif
   }
 
   const auto now = std::chrono::steady_clock::now();
@@ -353,6 +376,14 @@ inline void OnGuestVdSwap() {
 
   const int64_t prev_ns = g_last_swap_ns.load(std::memory_order_relaxed);
   if (prev_ns > 0) {
+#if defined(__ANDROID__)
+    if (now_ns > prev_ns) {
+      const uint32_t us = static_cast<uint32_t>(std::min<int64_t>((now_ns - prev_ns) / 1000, UINT32_MAX));
+      if (us >= 50000) g_long_guest_frames.fetch_add(1, std::memory_order_relaxed);
+      auto peak = g_peak_guest_us.load(std::memory_order_relaxed);
+      while (us > peak && !g_peak_guest_us.compare_exchange_weak(peak, us, std::memory_order_relaxed)) {}
+    }
+#endif
     const double delta_ms = static_cast<double>(now_ns - prev_ns) * 1e-6;
     if (delta_ms > 0.0) {
       const double instant_fps = 1000.0 / delta_ms;
