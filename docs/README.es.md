@@ -40,6 +40,23 @@ A diferencia de los emuladores tradicionales o JIT, la recompilación estática 
 
 ---
 
+## 📸 Capturas Reales en Juego (`v1.0.29` · Vulkan Nativo en POCO F5 Pro)
+
+<p align="center">
+  <table>
+    <tr>
+      <td align="center"><img src="screenshots/v1.0.29_native_combat_cross_60fps.png" alt="Dante's Inferno Android v1.0.29 Vulkan Nativo 60 FPS Combate Cruz" width="440" /><br/><sub><b>60 FPS (17 ms)</b> — Combate en Avaricia con efectos de Cruz (Vulkan nativo)</sub></td>
+      <td align="center"><img src="screenshots/v1.0.29_native_combat_boss_60fps.png" alt="Dante's Inferno Android v1.0.29 Vulkan Nativo 60 FPS Combate Intenso" width="440" /><br/><sub><b>60 FPS (17 ms)</b> — Combate con múltiples enemigos en 20:9 Ultrawide Hor+</sub></td>
+    </tr>
+    <tr>
+      <td align="center"><img src="screenshots/v1.0.29_native_greed_arena_60fps.png" alt="Dante's Inferno Android v1.0.29 Vulkan Nativo 60 FPS Arena Avaricia" width="440" /><br/><sub><b>60 FPS (17 ms)</b> — Rueda dorada de Avaricia y HUD Sigilo Grabado</sub></td>
+      <td align="center"><img src="screenshots/v1.0.29_native_greed_door.png" alt="Dante's Inferno Android v1.0.29 Vulkan Nativo Puerta Demoníaca" width="440" /><br/><sub><b>Vulkan Nativo (`estabilidad`)</b> — Pantalla completa borde a borde e iluminación íntegra</sub></td>
+    </tr>
+  </table>
+</p>
+
+---
+
 ## ✨ Novedades de `v1.0.29`
 
 ### ⚡ Renderizador Nativo Vulkan (DiligentCore) y Estabilidad de Fotogramas

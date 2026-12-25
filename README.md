@@ -40,6 +40,23 @@ Unlike traditional emulators or JIT runtimes, static recompilation translates th
 
 ---
 
+## 📸 Gameplay Screenshots (`v1.0.29` · Native DiligentCore Vulkan on POCO F5 Pro)
+
+<p align="center">
+  <table>
+    <tr>
+      <td align="center"><img src="docs/screenshots/v1.0.29_native_combat_cross_60fps.png" alt="Dante's Inferno Android v1.0.29 Native Vulkan 60 FPS Holy Cross Combat" width="440" /><br/><sub><b>60 FPS (17 ms)</b> — Greed combat & Holy Cross effects (Native Vulkan)</sub></td>
+      <td align="center"><img src="docs/screenshots/v1.0.29_native_combat_boss_60fps.png" alt="Dante's Inferno Android v1.0.29 Native Vulkan 60 FPS Heavy Combat" width="440" /><br/><sub><b>60 FPS (17 ms)</b> — Heavy multi-enemy combat, 20:9 Ultrawide Hor+</sub></td>
+    </tr>
+    <tr>
+      <td align="center"><img src="docs/screenshots/v1.0.29_native_greed_arena_60fps.png" alt="Dante's Inferno Android v1.0.29 Native Vulkan 60 FPS Greed Arena" width="440" /><br/><sub><b>60 FPS (17 ms)</b> — Greed golden wheel arena & Etched Sigil HUD</sub></td>
+      <td align="center"><img src="docs/screenshots/v1.0.29_native_greed_door.png" alt="Dante's Inferno Android v1.0.29 Native Vulkan Greed Demon Door" width="440" /><br/><sub><b>Native Vulkan (`estabilidad`)</b> — Full edge-to-edge lighting & geometry parity</sub></td>
+    </tr>
+  </table>
+</p>
+
+---
+
 ## ✨ What's New in `v1.0.29`
 
 ### ⚡ Optional Native Vulkan Renderer (DiligentCore) & Frame-Pacing Overhaul

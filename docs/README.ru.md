@@ -40,6 +40,23 @@
 
 ---
 
+## 📸 Скриншоты из игры (`v1.0.29` · Нативный Vulkan на POCO F5 Pro)
+
+<p align="center">
+  <table>
+    <tr>
+      <td align="center"><img src="screenshots/v1.0.29_native_combat_cross_60fps.png" alt="Dante's Inferno Android v1.0.29 Нативный Vulkan 60 FPS" width="440" /><br/><sub><b>60 FPS (17 мс)</b> — Бой в круге Жадности с эффектами Креста (Нативный Vulkan)</sub></td>
+      <td align="center"><img src="screenshots/v1.0.29_native_combat_boss_60fps.png" alt="Dante's Inferno Android v1.0.29 Нативный Vulkan 60 FPS Бой" width="440" /><br/><sub><b>60 FPS (17 мс)</b> — Тяжёлый бой с несколькими врагами, 20:9 Ultrawide Hor+</sub></td>
+    </tr>
+    <tr>
+      <td align="center"><img src="screenshots/v1.0.29_native_greed_arena_60fps.png" alt="Dante's Inferno Android v1.0.29 Нативный Vulkan 60 FPS Арена" width="440" /><br/><sub><b>60 FPS (17 мс)</b> — Золотое колесо Жадности и сенсорный HUD</sub></td>
+      <td align="center"><img src="screenshots/v1.0.29_native_greed_door.png" alt="Dante's Inferno Android v1.0.29 Нативный Vulkan" width="440" /><br/><sub><b>Нативный Vulkan</b> — Полный экран без рамок и корректное освещение</sub></td>
+    </tr>
+  </table>
+</p>
+
+---
+
 ## ✨ Что нового в `v1.0.29`
 
 ### ⚡ Опциональный нативный рендерер Vulkan (DiligentCore) и плавность кадров
