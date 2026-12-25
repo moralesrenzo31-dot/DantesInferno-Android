@@ -45,6 +45,13 @@ Unlike traditional emulators or JIT runtimes, static recompilation translates th
 <p align="center">
   <table>
     <tr>
+      <td align="center"><img src="docs/screenshots/v1.0.29_intro_ea_60fps.jpg" alt="Dante's Inferno Android v1.0.29 Intro 60 FPS Fullscreen" width="290" /><br/><sub><b>60 FPS (17 ms)</b> — Fullscreen intro (no black borders)</sub></td>
+      <td align="center"><img src="docs/screenshots/v1.0.29_title_screen_60fps.jpg" alt="Dante's Inferno Android v1.0.29 Title Screen 60 FPS" width="290" /><br/><sub><b>60 FPS (17 ms)</b> — Title screen, edge-to-edge 20:9</sub></td>
+      <td align="center"><img src="docs/screenshots/v1.0.29_main_menu_60fps.jpg" alt="Dante's Inferno Android v1.0.29 Main Menu 60 FPS" width="290" /><br/><sub><b>60 FPS (17 ms)</b> — Main menu, full touch HUD</sub></td>
+    </tr>
+  </table>
+  <table>
+    <tr>
       <td align="center"><img src="docs/screenshots/v1.0.29_native_combat_cross_60fps.png" alt="Dante's Inferno Android v1.0.29 Native Vulkan 60 FPS Holy Cross Combat" width="440" /><br/><sub><b>60 FPS (17 ms)</b> — Greed combat & Holy Cross effects (Native Vulkan)</sub></td>
       <td align="center"><img src="docs/screenshots/v1.0.29_native_combat_boss_60fps.png" alt="Dante's Inferno Android v1.0.29 Native Vulkan 60 FPS Heavy Combat" width="440" /><br/><sub><b>60 FPS (17 ms)</b> — Heavy multi-enemy combat, 20:9 Ultrawide Hor+</sub></td>
     </tr>

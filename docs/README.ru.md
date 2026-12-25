@@ -45,6 +45,13 @@
 <p align="center">
   <table>
     <tr>
+      <td align="center"><img src="screenshots/v1.0.29_intro_ea_60fps.jpg" alt="Dante's Inferno Android v1.0.29 Заставка 60 FPS" width="290" /><br/><sub><b>60 FPS (17 мс)</b> — Заставка на весь экран без чёрных рамок</sub></td>
+      <td align="center"><img src="screenshots/v1.0.29_title_screen_60fps.jpg" alt="Dante's Inferno Android v1.0.29 Титульный экран 60 FPS" width="290" /><br/><sub><b>60 FPS (17 мс)</b> — Титульный экран 20:9</sub></td>
+      <td align="center"><img src="screenshots/v1.0.29_main_menu_60fps.jpg" alt="Dante's Inferno Android v1.0.29 Главное меню 60 FPS" width="290" /><br/><sub><b>60 FPS (17 мс)</b> — Главное меню и сенсорный HUD</sub></td>
+    </tr>
+  </table>
+  <table>
+    <tr>
       <td align="center"><img src="screenshots/v1.0.29_native_combat_cross_60fps.png" alt="Dante's Inferno Android v1.0.29 Нативный Vulkan 60 FPS" width="440" /><br/><sub><b>60 FPS (17 мс)</b> — Бой в круге Жадности с эффектами Креста (Нативный Vulkan)</sub></td>
       <td align="center"><img src="screenshots/v1.0.29_native_combat_boss_60fps.png" alt="Dante's Inferno Android v1.0.29 Нативный Vulkan 60 FPS Бой" width="440" /><br/><sub><b>60 FPS (17 мс)</b> — Тяжёлый бой с несколькими врагами, 20:9 Ultrawide Hor+</sub></td>
     </tr>

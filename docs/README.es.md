@@ -45,6 +45,13 @@ A diferencia de los emuladores tradicionales o JIT, la recompilación estática 
 <p align="center">
   <table>
     <tr>
+      <td align="center"><img src="screenshots/v1.0.29_intro_ea_60fps.jpg" alt="Dante's Inferno Android v1.0.29 Intro 60 FPS Pantalla Completa" width="290" /><br/><sub><b>60 FPS (17 ms)</b> — Intro a pantalla completa sin bordes negros</sub></td>
+      <td align="center"><img src="screenshots/v1.0.29_title_screen_60fps.jpg" alt="Dante's Inferno Android v1.0.29 Pantalla de Título 60 FPS" width="290" /><br/><sub><b>60 FPS (17 ms)</b> — Pantalla de título borde a borde 20:9</sub></td>
+      <td align="center"><img src="screenshots/v1.0.29_main_menu_60fps.jpg" alt="Dante's Inferno Android v1.0.29 Menú Principal 60 FPS" width="290" /><br/><sub><b>60 FPS (17 ms)</b> — Menú principal con HUD táctil completo</sub></td>
+    </tr>
+  </table>
+  <table>
+    <tr>
       <td align="center"><img src="screenshots/v1.0.29_native_combat_cross_60fps.png" alt="Dante's Inferno Android v1.0.29 Vulkan Nativo 60 FPS Combate Cruz" width="440" /><br/><sub><b>60 FPS (17 ms)</b> — Combate en Avaricia con efectos de Cruz (Vulkan nativo)</sub></td>
       <td align="center"><img src="screenshots/v1.0.29_native_combat_boss_60fps.png" alt="Dante's Inferno Android v1.0.29 Vulkan Nativo 60 FPS Combate Intenso" width="440" /><br/><sub><b>60 FPS (17 ms)</b> — Combate con múltiples enemigos en 20:9 Ultrawide Hor+</sub></td>
     </tr>
