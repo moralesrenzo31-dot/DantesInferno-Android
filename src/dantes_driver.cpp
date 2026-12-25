@@ -211,9 +211,20 @@ void SetDriverConfig(const DriverConfig& config) {
   LOGI("DriverConfig updated: use_turnip=%d, driver_dir='%s', driver_name='%s', turbo=%d, a6xx_compat=%d",
        config.use_turnip, config.driver_dir.c_str(), config.driver_name.c_str(), config.enable_turbo, config.a6xx_compat);
 
-  if (config.a6xx_compat) {
-    setenv("TU_DEBUG", "noubwc,nolrz", 1);
-    LOGI("SetDriverConfig: Early A6xx compat environment active: TU_DEBUG=noubwc,nolrz");
+  if (config.use_turnip) {
+    if (config.a6xx_compat) {
+      setenv("TU_DEBUG", "noubwc,nolrz", 1);
+      setenv("DANTES_DISABLE_VK_BATCHER", "1", 1);
+      LOGI("SetDriverConfig: Safe Turnip/A6xx compat active: TU_DEBUG=noubwc,nolrz + batcher OFF");
+    } else {
+      // Disable LRZ (Low-Resolution Z) by default on Turnip to prevent Adreno 725/7xx Turnip v27
+      // false depth-culling black screens (e.g. entering Hell) while keeping GMEM + UBWC fast.
+      setenv("TU_DEBUG", "nolrz", 1);
+      setenv("DANTES_DISABLE_VK_BATCHER", "0", 1);
+      LOGI("SetDriverConfig: Turnip default active: TU_DEBUG=nolrz (GMEM+UBWC enabled)");
+    }
+  } else {
+    setenv("DANTES_DISABLE_VK_BATCHER", config.a6xx_compat ? "1" : "0", 1);
   }
 }
 
@@ -292,11 +303,18 @@ bool InitializeDriver() {
   LOGI("Mesa persistent shader disk cache configured at: %s", cache_dir.c_str());
 
   if (g_driver_config.a6xx_compat) {
-    // nolrz: Disables Low Resolution Z (avoids false depth-test discards).
+    // nolrz: Disables Low Resolution Z (avoids false depth-test discards / black screens).
     // noubwc: Disables Universal Bandwidth Compression (avoids WSI/AHB framebuffer glitches).
     // Note: Do NOT force sysmem! FBO renderpasses in Xenia/ReXGlue require GMEM tiling to resolve color buffers.
     setenv("TU_DEBUG", "noubwc,nolrz", 1);
-    LOGI("A6xx Compatibility Mode ACTIVE: TU_DEBUG=noubwc,nolrz applied BEFORE driver dlopen!");
+    setenv("DANTES_DISABLE_VK_BATCHER", "1", 1);
+    LOGI("Safe Compatibility Mode ACTIVE: TU_DEBUG=noubwc,nolrz + batcher OFF applied BEFORE driver dlopen!");
+  } else {
+    // Turnip v27+ on Adreno 725/7xx can falsely reject 3D geometry via LRZ on Xenos depth reuse
+    // (causing black screens in Hell); disabling only LRZ fixes it while keeping GMEM + UBWC fast.
+    setenv("TU_DEBUG", "nolrz", 1);
+    setenv("DANTES_DISABLE_VK_BATCHER", "0", 1);
+    LOGI("Turnip default active: TU_DEBUG=nolrz applied BEFORE driver dlopen (GMEM+UBWC enabled)");
   }
 
   void* handle = adrenotools_open_libvulkan(

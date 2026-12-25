@@ -39,6 +39,9 @@ public class GameConfigManager {
     public static final String PREF_PERF_MIGRATED_V6 = "perf_migrated_v6";
     public static final String PREF_PERF_MIGRATED_V7 = "perf_migrated_v7";
     public static final String PREF_PERF_MIGRATED_V8 = "perf_migrated_v8";
+    public static final String PREF_PERF_MIGRATED_V9 = "perf_migrated_v9";
+    public static final String PREF_PERF_MIGRATED_V10 = "perf_migrated_v10";
+    public static final String PREF_LAST_BOOT_ERROR = "last_boot_error";
 
     // Graphics & Engine preferences
     public static final String PREF_RES_SCALE_IDX = "resolution_scale_idx";
@@ -47,6 +50,7 @@ public class GameConfigManager {
     public static final String PREF_VULKAN_PRESENT_MODE_IDX = "vulkan_present_mode_idx";
     public static final String PREF_ASYNC_SHADERS = "async_shaders_enabled";
     public static final String PREF_PIPELINE_THREADS_IDX = "pipeline_threads_idx";
+    public static final String PREF_NATIVE_RENDERER = "native_renderer_enabled";
 
     // Virtual Controller preferences
     public static final String PREF_SHOW_VIRTUAL_CONTROLLER = "show_virtual_controller";
@@ -69,12 +73,27 @@ public class GameConfigManager {
         return (ext != null) ? ext : context.getFilesDir();
     }
 
+    public static File findDefaultXexInDir(File dir) {
+        if (dir == null || !dir.exists() || !dir.isDirectory()) return null;
+        File exact = new File(dir, "default.xex");
+        if (exact.isFile() && exact.length() > 0) return exact;
+        File[] entries = dir.listFiles();
+        if (entries != null) {
+            for (File f : entries) {
+                if (f.isFile() && "default.xex".equalsIgnoreCase(f.getName()) && f.length() > 0) {
+                    return f;
+                }
+            }
+        }
+        return null;
+    }
+
     public static File getGameDir(Context context) {
         SharedPreferences prefs = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
         String custom = prefs.getString(PREF_CUSTOM_GAME_PATH, null);
         if (custom != null && !custom.isEmpty()) {
             File f = new File(custom);
-            if (f.exists() && new File(f, "default.xex").exists()) return f;
+            if (findDefaultXexInDir(f) != null) return f;
         }
 
         File[] candidates = new File[] {
@@ -88,7 +107,7 @@ public class GameConfigManager {
         };
 
         for (File dir : candidates) {
-            if (dir.exists() && new File(dir, "default.xex").exists()) {
+            if (findDefaultXexInDir(dir) != null) {
                 return dir;
             }
         }
@@ -117,6 +136,10 @@ public class GameConfigManager {
         File persistentMesaCache = new File(context.getFilesDir(), "mesa_shader_cache");
         if (persistentMesaCache.exists()) {
             size += calculateDirectorySize(persistentMesaCache);
+        }
+        File nativeRendererCache = new File(context.getFilesDir(), "dante_native_cache");
+        if (nativeRendererCache.exists()) {
+            size += calculateDirectorySize(nativeRendererCache);
         }
         return size;
     }
@@ -159,6 +182,10 @@ public class GameConfigManager {
         if (persistentMesaCache.exists()) {
             ok &= deleteDirectoryContents(persistentMesaCache);
         }
+        File nativeRendererCache = new File(context.getFilesDir(), "dante_native_cache");
+        if (nativeRendererCache.exists()) {
+            ok &= deleteDirectoryContents(nativeRendererCache);
+        }
         return ok;
     }
 
@@ -180,12 +207,13 @@ public class GameConfigManager {
     }
 
     public static File getDefaultXexFile(Context context) {
-        return new File(getGameDir(context), "default.xex");
+        File dir = getGameDir(context);
+        File found = findDefaultXexInDir(dir);
+        return (found != null) ? found : new File(dir, "default.xex");
     }
 
     public static boolean isGameInstalled(Context context) {
-        File xex = getDefaultXexFile(context);
-        return xex.exists() && xex.isFile() && xex.length() > 0;
+        return findDefaultXexInDir(getGameDir(context)) != null;
     }
 
     public static File getCustomDriverDir(Context context) {
@@ -317,6 +345,22 @@ public class GameConfigManager {
                  .apply();
             saveTomlConfig(context);
         }
+        if (!prefs.getBoolean(PREF_PERF_MIGRATED_V9, false)) {
+            // Pass 13 (v1.0.29): regenerate dantes_inferno.toml with gpu_allow_invalid_fetch_constants=true
+            // and ensure KGSL GPU Turbo stays active for Turnip users (e.g. POCO F5 / Adreno 725).
+            boolean useTurnip = prefs.getBoolean(PREF_USE_TURNIP, false);
+            prefs.edit()
+                 .putBoolean(PREF_TURBO, useTurnip)
+                 .putBoolean(PREF_PERF_MIGRATED_V9, true)
+                 .apply();
+            saveTomlConfig(context);
+        }
+        if (!prefs.getBoolean(PREF_PERF_MIGRATED_V10, false)) {
+            // Pass 14 (v1.0.29): regenerate dantes_inferno.toml with vulkan_require_geometry_shader=false
+            // and vulkan_require_fill_mode_non_solid=false (fixes Mali-G57 / Helio G99 crash on Play).
+            prefs.edit().putBoolean(PREF_PERF_MIGRATED_V10, true).apply();
+            saveTomlConfig(context);
+        }
     }
 
     public static boolean checkAndRecoverTurnipCrash(Context context) {
@@ -431,7 +475,7 @@ public class GameConfigManager {
         boolean hasDriver = hasCustomDriverInstalled(context);
         if (useTurnip && hasDriver) {
             String drvName = getDriverName(context);
-            String extra = isA6xxCompatEnabled(context) ? " (noubwc)" : "";
+            String extra = isA6xxCompatEnabled(context) ? " (noubwc, nolrz)" : "";
             if (drvName.contains("07") && (isAdreno6xxHardware() || isA6xxCompatEnabled(context))) {
                 extra += context.getString(R.string.driver_warn_a7xx_on_a6xx);
             }
@@ -551,6 +595,16 @@ public class GameConfigManager {
     public static void setControllerOpacity(Context context, int opacity) {
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
                .edit().putInt(PREF_CONTROLLER_OPACITY, opacity).apply();
+    }
+
+    public static boolean isNativeRendererEnabled(Context context) {
+        return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                      .getBoolean(PREF_NATIVE_RENDERER, false);
+    }
+
+    public static void setNativeRendererEnabled(Context context, boolean enabled) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+               .edit().putBoolean(PREF_NATIVE_RENDERER, enabled).apply();
     }
 
     public static boolean isShowFpsEnabled(Context context) {
@@ -722,12 +776,21 @@ public class GameConfigManager {
     private static String checkDirHasXex(String dirPath) {
         if (dirPath == null || dirPath.isEmpty()) return null;
         File dir = new File(dirPath);
-        if (new File(dir, "default.xex").isFile()) {
+        if (findDefaultXexInDir(dir) != null) {
             return dir.getAbsolutePath();
         }
         File nested = new File(dir, "game");
-        if (new File(nested, "default.xex").isFile()) {
+        if (findDefaultXexInDir(nested) != null) {
             return nested.getAbsolutePath();
+        }
+        // Also scan 1 level of subdirectories (e.g. user selected /storage/<SD>/Games/DantesInferno parent)
+        File[] children = dir.listFiles();
+        if (children != null) {
+            for (File child : children) {
+                if (child.isDirectory() && findDefaultXexInDir(child) != null) {
+                    return child.getAbsolutePath();
+                }
+            }
         }
         return null;
     }
@@ -762,6 +825,8 @@ public class GameConfigManager {
         int threads = getPipelineThreadsValue(context);
         int presentMode = getVulkanPresentModeIdx(context);
 
+        boolean useNativeRenderer = isNativeRendererEnabled(context);
+        sb.append("renderer = \"").append(useNativeRenderer ? "dante" : "xenos").append("\"\n");
         sb.append("resolution = \"720p\"\n");
         sb.append("resolution_scale = 1\n");
         sb.append("draw_resolution_scale_x = 1\n");
@@ -775,6 +840,9 @@ public class GameConfigManager {
         sb.append("vulkan_async_skip_incomplete_frames = false\n");
         sb.append("vulkan_pipeline_creation_threads = ").append(threads).append("\n");
         sb.append("vulkan_sparse_shared_memory = false\n");
+        sb.append("vulkan_require_geometry_shader = false\n");
+        sb.append("vulkan_require_fill_mode_non_solid = false\n");
+        sb.append("gpu_allow_invalid_fetch_constants = true\n");
         sb.append("render_target_path_vulkan = \"fbo\"\n");
         sb.append("gamma_render_target_as_unorm16 = false\n");
         sb.append("vulkan_submit_on_primary_buffer_end = false\n");
@@ -972,6 +1040,7 @@ public class GameConfigManager {
 
         if (resolvedLibraryName != null) {
             setTurnipEnabled(context, true);
+            setTurboEnabled(context, true);
             setDriverName(context, resolvedLibraryName);
         }
 

@@ -67,11 +67,125 @@ if(ANDROID)
         ${GENERATED_SOURCES}
     )
 
+    option(DANTESINFERNO_NATIVE_RENDERER "Build native DiligentCore/Vulkan renderer (experimental)" ON)
+    if(DANTESINFERNO_NATIVE_RENDERER AND
+       EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/diligent-core/CMakeLists.txt" AND
+       EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/rexglue-sdk-src/src/graphics/pipeline/shader/spirv_translator.cpp")
+        set(DILIGENT_NO_HLSL ON CACHE BOOL "" FORCE)
+        set(DILIGENT_NO_GLSLANG ON CACHE BOOL "" FORCE)
+        set(DILIGENT_NO_DIRECT3D11 ON CACHE BOOL "" FORCE)
+        set(DILIGENT_NO_DIRECT3D12 ON CACHE BOOL "" FORCE)
+        set(DILIGENT_NO_OPENGL ON CACHE BOOL "" FORCE)
+        set(DILIGENT_NO_METAL ON CACHE BOOL "" FORCE)
+        set(DILIGENT_NO_WEBGPU ON CACHE BOOL "" FORCE)
+        set(DILIGENT_INSTALL_CORE OFF CACHE BOOL "" FORCE)
+        set(DILIGENT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+        add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/diligent-core"
+                         "${CMAKE_BINARY_DIR}/diligent-core" EXCLUDE_FROM_ALL)
+
+        set(REXSRC "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/rexglue-sdk-src")
+        set(DANTE_SHADER_XLATE_SOURCES
+            ${REXSRC}/src/graphics/flags.cpp
+            ${REXSRC}/src/graphics/register_file.cpp
+            ${REXSRC}/src/graphics/registers.cpp
+            ${REXSRC}/src/graphics/sampler_info.cpp
+            ${REXSRC}/src/graphics/format/ucode.cpp
+            ${REXSRC}/src/graphics/util/draw.cpp
+            ${REXSRC}/src/graphics/pipeline/shader/shader.cpp
+            ${REXSRC}/src/graphics/pipeline/shader/interpreter.cpp
+            ${REXSRC}/src/graphics/pipeline/shader/translator.cpp
+            ${REXSRC}/src/graphics/pipeline/shader/translator_disasm.cpp
+            ${REXSRC}/src/graphics/pipeline/shader/spirv_builder.cpp
+            ${REXSRC}/src/graphics/pipeline/shader/spirv.cpp
+            ${REXSRC}/src/graphics/pipeline/shader/spirv_translator.cpp
+            ${REXSRC}/src/graphics/pipeline/shader/spirv_translator_alu.cpp
+            ${REXSRC}/src/graphics/pipeline/shader/spirv_translator_fetch.cpp
+            ${REXSRC}/src/graphics/pipeline/shader/spirv_translator_memexport.cpp
+            ${REXSRC}/src/graphics/pipeline/shader/spirv_translator_rb.cpp
+        )
+        # Empty glyph icon table (Android uses custom touch HUD)
+        set(GLYPH_ICON_SOURCE "${CMAKE_BINARY_DIR}/generated_glyphs/glyph_icons.cpp")
+        file(CONFIGURE OUTPUT "${GLYPH_ICON_SOURCE}" @ONLY CONTENT
+"#include <cstddef>
+namespace renderer {
+struct GlyphIconFile { const char* name; const unsigned char* data; size_t size; };
+extern const GlyphIconFile kGlyphIconFiles[] = { {nullptr, nullptr, 0} };
+extern const size_t kGlyphIconFileCount = 0;
+}
+")
+        set(DANTE_RENDERER_SOURCES
+            src/renderer/renderer.cpp
+            src/renderer/draw_renderer.cpp
+            src/renderer/pipeline_storage.cpp
+            src/renderer/png_dump.cpp
+            src/renderer/button_glyphs.cpp
+            src/renderer/shader_cache.cpp
+            src/renderer/smaa_pass.cpp
+            src/renderer/texture_cache.cpp
+            src/renderer/mod_loader.cpp
+            src/renderer/thread_cpu.cpp
+            src/renderer/renderer_config.cpp
+            src/renderer/ui_overlay.cpp
+            src/renderer/vulkan_device.cpp
+            src/renderer/guest_gpu_state.cpp
+            src/renderer/renderdoc_capture.cpp
+            src/renderer/state_verifier.cpp
+            src/renderer/d3d_hooks.cpp
+            ${DANTE_SHADER_XLATE_SOURCES}
+            ${REXSRC}/thirdparty/glslang/StandAlone/ResourceLimits.cpp
+            ${GLYPH_ICON_SOURCE}
+        )
+        list(APPEND DANTES_ANDROID_SOURCES ${DANTE_RENDERER_SOURCES})
+        set(DANTE_NATIVE_ENABLED TRUE)
+    else()
+        set(DANTE_NATIVE_ENABLED FALSE)
+    endif()
+
     add_library(dantes_inferno SHARED ${DANTES_ANDROID_SOURCES})
     target_compile_definitions(dantes_inferno PRIVATE
         REXGLUE_BUILD_CONFIG="Release"
         __ANDROID__
     )
+    if(DANTE_NATIVE_ENABLED)
+        target_compile_definitions(dantes_inferno PRIVATE
+            DANTESINFERNO_NATIVE_RENDERER
+            PLATFORM_ANDROID=1
+        )
+        # Put rexglue-sdk-src's exact glslang + spirv-headers BEFORE diligent-core's
+        # so spirv_builder.cpp / spirv_translator*.cpp match libglslangrd.a ABI.
+        target_include_directories(dantes_inferno BEFORE PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/rexglue-sdk-src/thirdparty/glslang"
+            "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/rexglue-sdk-src/thirdparty/glslang/StandAlone"
+            "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/rexglue-sdk-src/thirdparty/spirv-headers/include"
+        )
+        target_include_directories(dantes_inferno PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/renderer"
+            "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/diligent-core"
+            "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/diligent-core/Graphics"
+            "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/diligent-core/Graphics/GraphicsEngine/interface"
+            "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/diligent-core/Graphics/GraphicsEngineVulkan/interface"
+            "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/diligent-core/Platforms/interface"
+            "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/diligent-core/Platforms/Android/interface"
+            "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/diligent-core/Primitives/interface"
+            "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/diligent-core/Common/interface"
+            "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/diligent-core/ThirdParty/Vulkan-Headers/include"
+            "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/diligent-core/ThirdParty/xxHash"
+            "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/rexglue-sdk-src"
+        )
+        target_link_libraries(dantes_inferno PRIVATE
+            Diligent-GraphicsEngineVk-static
+            Diligent-GraphicsTools
+            Diligent-Common
+            volk
+            "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/rexglue-sdk/lib/libxxhashrd.a"
+            "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/rexglue-sdk/lib/libglslangrd.a"
+            "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/rexglue-sdk/lib/libSPIRVrd.a"
+            "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/rexglue-sdk/lib/libMachineIndependentrd.a"
+            "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/rexglue-sdk/lib/libGenericCodeGenrd.a"
+            "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/rexglue-sdk/lib/libOGLCompilerrd.a"
+            "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/rexglue-sdk/lib/libOSDependentrd.a"
+        )
+    endif()
     target_link_libraries(dantes_inferno PRIVATE
         rex::runtime
         rex::gpu-xenos

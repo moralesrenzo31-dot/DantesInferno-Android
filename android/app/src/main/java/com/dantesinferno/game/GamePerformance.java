@@ -33,7 +33,11 @@ final class GamePerformance {
                 return (thermalStatus >= PowerManager.THERMAL_STATUS_CRITICAL) ? 30 : 40;
             case FPS_MODE_45:
                 if (thermalStatus >= PowerManager.THERMAL_STATUS_CRITICAL) return 30;
-                if (thermalStatus >= PowerManager.THERMAL_STATUS_SEVERE) return 40;
+                if (thermalStatus >= PowerManager.THERMAL_STATUS_SEVERE) {
+                    // Only step 45 -> 40 on >= 100 Hz panels (3:1 @ 120 Hz); on 90/60 Hz panels
+                    // 40 FPS breaks integer VSync cadence into software sleep_until judder.
+                    return (refreshHz >= 100f) ? 40 : 30;
+                }
                 return 45;
             case FPS_MODE_AUTO:
             default:
@@ -45,23 +49,55 @@ final class GamePerformance {
         }
     }
 
-    // Auto cadence keeps full 60 FPS while cool/warm (< 42.5 C), steps gently to 40 FPS
-    // at >= 42.5 C BEFORE HyperOS throttles Adreno/Big clocks down to ~18 FPS at 43.9 C,
-    // and engages native GPU 30 FPS (D3DPRESENT_INTERVAL_TWO) only at >= 44.0 C or SEVERE thermal.
+    // Auto cadence keeps full 60 FPS while cool/warm (< 42.5 C), steps gently to a panel-aligned
+    // cadence (40 FPS 3:1 @ 120 Hz, 45 FPS 2:1 @ 90 Hz) at sustained >= 42.5 C BEFORE HyperOS
+    // throttles Adreno/Big clocks down to ~18 FPS at 43.9 C, and engages native GPU 30 FPS
+    // (D3DPRESENT_INTERVAL_TWO) at sustained >= 44.0 C or SEVERE thermal. On 60 Hz panels, skips
+    // non-divisor 40 FPS software sleep_until judder and stays at 60 until tier 2 (30 FPS).
     static final class AutoCadence {
-        private int heatTier = 0; // 0: cool (<42.5C -> 60), 1: warm (>=42.5C -> 40), 2: hot (>=44.0C -> 30)
+        private int heatTier = 0; // 0: cool (<42.5C -> 60), 1: warm (>=42.5C -> panel-aligned), 2: hot (>=44.0C -> 30)
+        private int warmSamples = 0;
+        private int hotSamples = 0;
 
         void batterySample(int tenths) {
             if (tenths <= 0) return;
-            if (heatTier < 2 && tenths >= 440) {
-                heatTier = 2;
-            } else if (heatTier == 2 && tenths <= 425) {
+            if (heatTier < 2) {
+                if (tenths >= 450) {
+                    heatTier = 2;
+                    warmSamples = 0;
+                    hotSamples = 0;
+                } else if (tenths >= 440) {
+                    hotSamples++;
+                    if (hotSamples >= 2) {
+                        heatTier = 2;
+                        warmSamples = 0;
+                        hotSamples = 0;
+                    }
+                } else {
+                    hotSamples = 0;
+                }
+            } else if (tenths <= 425) {
                 heatTier = 1;
+                warmSamples = 0;
+                hotSamples = 0;
             }
-            if (heatTier == 0 && tenths >= 425) {
-                heatTier = 1;
+            if (heatTier == 0) {
+                if (tenths >= 435) {
+                    heatTier = 1;
+                    warmSamples = 0;
+                } else if (tenths >= 425) {
+                    warmSamples++;
+                    if (warmSamples >= 2) {
+                        heatTier = 1;
+                        warmSamples = 0;
+                    }
+                } else {
+                    warmSamples = 0;
+                }
             } else if (heatTier == 1 && tenths <= 408) {
                 heatTier = 0;
+                warmSamples = 0;
+                hotSamples = 0;
             }
         }
 
@@ -79,7 +115,11 @@ final class GamePerformance {
                 return ceiling;
             }
             if (heatTier >= 2) return Math.min(ceiling, 30);
-            if (heatTier == 1) return Math.min(ceiling, 40);
+            if (heatTier == 1) {
+                // Only use software-paced intermediate caps when evenly divisible by the panel rate.
+                if (hz >= 100f) return Math.min(ceiling, 40);
+                if (hz >= 82f) return Math.min(ceiling, 45);
+            }
             return ceiling;
         }
 

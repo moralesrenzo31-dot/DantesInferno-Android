@@ -9,12 +9,12 @@
 </p>
 
 <p align="center">
-  <img src="social_preview_1280x640.jpg" alt="Dante's Inferno Port Nativo Android ARM64" width="800" />
+  <img src="cover_banner.png" alt="Dante's Inferno Port Nativo Android ARM64" width="860" />
 </p>
 
 <p align="center">
   <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/latest">
-    <img src="https://img.shields.io/badge/⬇️_Baixar_Último_APK-v1.0.28_(ARM64)-B92C20?style=for-the-badge" alt="Baixar APK" />
+    <img src="https://img.shields.io/badge/⬇️_Baixar_Último_APK-v1.0.29_(ARM64)-B92C20?style=for-the-badge" alt="Baixar APK" />
   </a>
   <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/1">
     <img src="https://img.shields.io/badge/🧪_Enviar_Seus_FPS-Issue_%231-D4A762?style=for-the-badge" alt="Enviar FPS" />
@@ -40,7 +40,20 @@ Diferente de emuladores tradicionais ou JIT, a recompilação estática traduz p
 
 ---
 
-## ✨ Novidades da `v1.0.28`
+## ✨ Novidades da `v1.0.29`
+
+### ⚡ Renderizador Nativo Vulkan (DiligentCore) e Estabilidade
+- **Novo Renderizador Nativo opcional (DiligentCore Vulkan)** *(Configurações → Gráficos → Renderizador Nativo, requer reiniciar; Xenos continua como padrão)*: aquisição adiada + apresentação assíncrona, correções de `Clear`/`Resolve` parciais, estêncil e profundidade `D24`, cache de pipelines em segundo plano e reutilização de SRBs/texturas.
+- **Medido no POCO F5 Pro (720p Nativo):** média de **56,10 FPS** (mediana 56,73), **0 travamentos > 100 ms** e áudio limpo (`0,0 underruns/s`).
+
+### 🌐 Launcher Multi-Idioma e Correções de Compatibilidade (Issues #1 e #3)
+- **Launcher em 4 idiomas:** **Português, Español, English e Русский** nas configurações.
+- **Compatibilidade Mali / GPUs sem BC por hardware (Issue #3):** inicialização Vulkan sem exigir `geometryShader` nem `fillModeNonSolid`, e decodificação BC1/BC2/BC3/BC5 por CPU para RGBA8 no renderizador nativo.
+- **Modo Seguro Turnip/Adreno (`noubwc,nolrz`), superfície Android 13 e volume (Issues #1 e #3):** opção segura para Adreno 6xx/Turnip v27, ajuste do tamanho da superfície antes do primeiro layout (Odin 2 Portal Android 13) e fallback seguro para os botões físicos de volume.
+
+---
+
+## ✨ Destaques da `v1.0.28`
 
 ### 🚀 Otimizações Profundas de Motor, GPU Vulkan e Áudio
 - **`VkCmdBatcher` v2 para Adreno TBDR + Timestamps de GPU**: agrupa `VkRenderPass` divididos por binds de computação e uploads de texturas com controle rigoroso de hazards, reduzindo flushes de GMEM em GPUs Adreno e medindo o tempo real de GPU por quadro (`VK_QUERY_TYPE_TIMESTAMP`).

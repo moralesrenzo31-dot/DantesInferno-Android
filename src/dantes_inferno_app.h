@@ -129,6 +129,13 @@ class FpsOverlayDialog : public rex::ui::ImGuiDialog {
 #include "touch_overlay.h"
 #include "dantes_driver.h"
 #include "dantes_iso_installer.h"
+#if defined(DANTESINFERNO_NATIVE_RENDERER)
+#include "renderer/renderer.h"
+#include "renderer/renderer_config.h"
+namespace renderer {
+void SetNativeHooksActive(bool active) noexcept;
+}
+#endif
 
 #include <atomic>
 #include <mutex>
@@ -150,6 +157,10 @@ inline void SetEngineAudioPaused(bool paused) {
 
 void ApplyPostGpuPluginConfig();
 void FlushPersistentVkPipelineCache();
+#if defined(__ANDROID__)
+void SetXenosHostRenderingDisabled(bool disabled) noexcept;
+bool IsXenosHostRenderingDisabled() noexcept;
+#endif
 }  // namespace dantes
 
 
@@ -235,7 +246,12 @@ class DantesInfernoApp : public rex::ReXApp {
     }
     if (paths.cache_root.empty()) {
       std::error_code ec;
-      std::filesystem::path internal_cache("/data/user/0/com.dantesinferno.game/files/shader_cache");
+      const char* internal_dir = std::getenv("DANTES_INTERNAL_FILES_DIR");
+      std::filesystem::path internal_base =
+          (internal_dir && *internal_dir)
+              ? std::filesystem::path(internal_dir)
+              : std::filesystem::path("/data/user/0/com.dantesinferno.game/files");
+      std::filesystem::path internal_cache = internal_base / "shader_cache";
       if (std::filesystem::create_directories(internal_cache, ec) ||
           std::filesystem::is_directory(internal_cache, ec)) {
         paths.cache_root = internal_cache;
@@ -279,17 +295,21 @@ class DantesInfernoApp : public rex::ReXApp {
                             iso, game_root.string().c_str());
 #endif
         REXLOG_INFO("Installing game data from DANTES_INSTALL_ISO={}", iso);
+        dantes::WriteBootDiagnosticLine(std::string("ISO install started -> ") + game_root.string());
         if (!dantes::InstallGameDataFromIso(iso, game_root, nullptr, nullptr, error)) {
 #if defined(__ANDROID__)
           __android_log_print(ANDROID_LOG_ERROR, "DantesApp",
                               "Automated game data installation failed: %s", error.c_str());
 #endif
+          dantes::SetLastBootError("ISO extraction failed: " + error);
           REXLOG_ERROR("Automated game data installation failed: {}", error);
+          return std::nullopt;
         } else {
 #if defined(__ANDROID__)
           __android_log_print(ANDROID_LOG_INFO, "DantesApp",
                               "Automated game data installation succeeded!");
 #endif
+          dantes::WriteBootDiagnosticLine("ISO install succeeded");
         }
       }
     }
@@ -330,7 +350,10 @@ class DantesInfernoApp : public rex::ReXApp {
     rex::cvar::SetFlagByName("host_present_from_non_ui_thread", "false");
     rex::cvar::SetFlagByName("mnk_mode", "false");
 
-    // Adreno Vulkan driver stability & performance: disable sparse residency, UNORM16 FSI fallback, and debug callbacks
+    // Adreno/Mali Vulkan driver stability & performance: disable sparse residency, UNORM16 FSI fallback,
+    // debug callbacks, and geometryShader/fillModeNonSolid hard requirements (Mali-G57/Valhall compatibility).
+    rex::cvar::SetFlagByName("vulkan_require_geometry_shader", "false");
+    rex::cvar::SetFlagByName("vulkan_require_fill_mode_non_solid", "false");
     rex::cvar::SetFlagByName("gamma_render_target_as_unorm16", "false");
     rex::cvar::SetFlagByName("vulkan_sparse_shared_memory", "false");
     rex::cvar::SetFlagByName("vulkan_log_debug_messages", "false");
@@ -476,9 +499,64 @@ class DantesInfernoApp : public rex::ReXApp {
       rex::chrono::Clock::set_guest_time_scalar(target);
       rex::cvar::SetFlagByName("vsync", fast ? "true" : "false");
     });
+
+#if defined(DANTESINFERNO_NATIVE_RENDERER)
+    if (rex::cvar::Query<std::string>("renderer") == "dante") {
+      std::string err;
+      const char* internal_dir = std::getenv("DANTES_INTERNAL_FILES_DIR");
+      std::filesystem::path internal_base =
+          (internal_dir && *internal_dir)
+              ? std::filesystem::path(internal_dir)
+              : std::filesystem::path("/data/user/0/com.dantesinferno.game/files");
+      std::filesystem::path cache_dir = internal_base / "dante_native_cache";
+      std::error_code ec;
+      std::filesystem::create_directories(cache_dir, ec);
+      if (renderer::Start(window(), cache_dir, err)) {
+        native_renderer_started_ = true;
+#if defined(__ANDROID__)
+        dantes::SetXenosHostRenderingDisabled(true);
+#endif
+        renderer::SetNativeHooksActive(true);
+        dantes::WriteBootDiagnosticLine("Native renderer (DiligentCore/Vulkan) STARTED");
+#if defined(__ANDROID__)
+        __android_log_print(ANDROID_LOG_INFO, "DantesNative",
+                            "Dante Native Renderer (DiligentCore/Vulkan) STARTED! cache=%s",
+                            cache_dir.string().c_str());
+#endif
+      } else {
+        renderer::SetNativeHooksActive(false);
+#if defined(__ANDROID__)
+        dantes::SetXenosHostRenderingDisabled(false);
+#endif
+        rex::cvar::SetFlagByName("renderer", "xenos");
+        rex::cvar::SetFlagByName("gpu_host_rendering", "true");
+        dantes::WriteBootDiagnosticLine("Native renderer FAILED (" + err + "); fell back to Xenos");
+#if defined(__ANDROID__)
+        __android_log_print(ANDROID_LOG_ERROR, "DantesNative",
+                            "Dante Native Renderer FAILED (%s); falling back to Xenos!",
+                            err.c_str());
+#endif
+      }
+    } else {
+      renderer::SetNativeHooksActive(false);
+#if defined(__ANDROID__)
+      dantes::SetXenosHostRenderingDisabled(false);
+#endif
+    }
+#endif
   }
 
   void OnShutdown() override {
+#if defined(DANTESINFERNO_NATIVE_RENDERER)
+    renderer::SetNativeHooksActive(false);
+#if defined(__ANDROID__)
+    dantes::SetXenosHostRenderingDisabled(false);
+#endif
+    if (native_renderer_started_) {
+      renderer::Stop();
+      native_renderer_started_ = false;
+    }
+#endif
     {
       std::lock_guard<std::mutex> lock(dantes::g_runtime_audio_mutex);
       dantes::g_runtime_audio_system = nullptr;
@@ -501,4 +579,7 @@ class DantesInfernoApp : public rex::ReXApp {
  private:
   std::unique_ptr<FpsOverlayDialog> fps_overlay_;
   std::unique_ptr<TouchOverlayDialog> touch_overlay_;
+#if defined(DANTESINFERNO_NATIVE_RENDERER)
+  bool native_renderer_started_ = false;
+#endif
 };

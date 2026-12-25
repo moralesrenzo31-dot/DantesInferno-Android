@@ -412,7 +412,7 @@ public final class AppUpdater {
                     new AlertDialog.Builder(activity)
                         .setTitle(R.string.download_error_title)
                         .setMessage(activity.getString(R.string.download_error_message, e.getMessage()))
-                        .setPositiveButton("OK", null)
+                        .setPositiveButton(R.string.ok_btn, null)
                         .show();
                 });
             }

@@ -51,6 +51,8 @@ public class TitleActivity extends AppCompatActivity {
     private View btnSettings;
     private Button btnChangeIso;
     private TextView tvDriverStatus;
+    private TextView tvSubtitleBadge;
+    private TextView btnLanguage;
     private View chipGpuDriver;
     private View pillProfileBalanced;
     private View pillProfileQuality;
@@ -59,6 +61,12 @@ public class TitleActivity extends AppCompatActivity {
     private FrameLayout layoutLoading;
     private TextView tvLoadingText;
     private View fadeOverlay;
+    private String mAppliedLanguage = LocaleHelper.LANG_AUTO;
+
+    @Override
+    protected void attachBaseContext(Context newBase) {
+        super.attachBaseContext(LocaleHelper.wrap(newBase));
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -74,6 +82,7 @@ public class TitleActivity extends AppCompatActivity {
         }
 
         super.onCreate(savedInstanceState);
+        mAppliedLanguage = LocaleHelper.getSelectedLanguage(this);
 
         setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         WindowManager.LayoutParams menuParams = getWindow().getAttributes();
@@ -106,6 +115,10 @@ public class TitleActivity extends AppCompatActivity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (!mAppliedLanguage.equals(LocaleHelper.getSelectedLanguage(this))) {
+            recreate();
+            return;
+        }
         hideSystemUi();
 
         GameConfigManager.ensureDriverPreferencesMigrated(this);
@@ -113,7 +126,17 @@ public class TitleActivity extends AppCompatActivity {
             new AlertDialog.Builder(this)
                 .setTitle(R.string.boot_recovery_title)
                 .setMessage(R.string.boot_recovery_message)
-                .setPositiveButton("OK", null)
+                .setPositiveButton(R.string.ok_btn, null)
+                .show();
+        }
+        SharedPreferences errPrefs = getSharedPreferences(GameConfigManager.PREF_NAME, MODE_PRIVATE);
+        String lastBootErr = errPrefs.getString(GameConfigManager.PREF_LAST_BOOT_ERROR, null);
+        if (lastBootErr != null && !lastBootErr.isEmpty()) {
+            errPrefs.edit().remove(GameConfigManager.PREF_LAST_BOOT_ERROR).apply();
+            new AlertDialog.Builder(this)
+                .setTitle(R.string.boot_recovery_title)
+                .setMessage(lastBootErr)
+                .setPositiveButton(R.string.ok_btn, null)
                 .show();
         }
 
@@ -173,6 +196,8 @@ public class TitleActivity extends AppCompatActivity {
         btnChangeIso = findViewById(R.id.btn_change_iso);
         chipGpuDriver = findViewById(R.id.chip_gpu_driver);
         tvDriverStatus = findViewById(R.id.tv_driver_status);
+        tvSubtitleBadge = findViewById(R.id.tv_subtitle_badge);
+        btnLanguage = findViewById(R.id.btn_language);
         pillProfileBalanced = findViewById(R.id.pill_profile_balanced);
         pillProfileQuality = findViewById(R.id.pill_profile_quality);
         tvProfileBalancedTitle = findViewById(R.id.tv_profile_balanced_title);
@@ -217,6 +242,22 @@ public class TitleActivity extends AppCompatActivity {
                 Intent intent = new Intent(TitleActivity.this, SettingsActivity.class);
                 startActivity(intent);
             });
+        }
+
+        if (tvSubtitleBadge != null) {
+            String versionName = "1.0.29";
+            try {
+                android.content.pm.PackageInfo pInfo = getPackageManager().getPackageInfo(getPackageName(), 0);
+                if (pInfo != null && pInfo.versionName != null && !pInfo.versionName.isEmpty()) {
+                    versionName = pInfo.versionName;
+                }
+            } catch (Exception ignored) {}
+            tvSubtitleBadge.setText(getString(R.string.launcher_subtitle_badge, versionName));
+        }
+
+        if (btnLanguage != null) {
+            btnLanguage.setText("🌐 " + LocaleHelper.getShortBadgeLabel(this));
+            btnLanguage.setOnClickListener(v -> showLauncherLanguageDialog());
         }
 
         if (pillProfileBalanced != null) {
@@ -322,6 +363,24 @@ public class TitleActivity extends AppCompatActivity {
         }
 
         launchGame(null);
+    }
+
+    private void showLauncherLanguageDialog() {
+        String current = LocaleHelper.getSelectedLanguage(this);
+        int checkedIdx = LocaleHelper.indexForLanguage(current);
+        String[] options = getResources().getStringArray(R.array.launcher_language_options);
+        new AlertDialog.Builder(this)
+            .setTitle(R.string.dialog_launcher_language_title)
+            .setSingleChoiceItems(options, checkedIdx, (dialog, which) -> {
+                String chosen = LocaleHelper.languageForIndex(which);
+                dialog.dismiss();
+                if (!chosen.equals(current)) {
+                    LocaleHelper.setSelectedLanguage(TitleActivity.this, chosen);
+                    recreate();
+                }
+            })
+            .setNegativeButton(R.string.cancel_btn, null)
+            .show();
     }
 
     private void showGameSourceChooser() {

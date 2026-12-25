@@ -7,7 +7,7 @@
 
     <!-- Left Gothic Navigation Sidebar -->
     <ScrollView
-        android:layout_width="172dp"
+        android:layout_width="196dp"
         android:layout_height="match_parent"
         android:background="#17100E"
         android:fillViewport="true">
@@ -52,43 +52,56 @@
                     android:layout_width="match_parent"
                     android:layout_height="42dp"
                     android:buttonTint="#D4A762"
+                    android:ellipsize="end"
+                    android:maxLines="1"
                     android:text="@string/tab_performance"
                     android:textColor="#F4E7D1"
-                    android:textSize="13sp" />
+                    android:textSize="12sp" />
 
                 <RadioButton
                     android:id="@+id/tab_graphics"
                     android:layout_width="match_parent"
                     android:layout_height="42dp"
                     android:buttonTint="#D4A762"
+                    android:ellipsize="end"
+                    android:maxLines="1"
                     android:text="@string/tab_graphics"
                     android:textColor="#F4E7D1"
-                    android:textSize="13sp" />
+                    android:textSize="12sp" />
 
                 <RadioButton
                     android:id="@+id/tab_controls"
                     android:layout_width="match_parent"
                     android:layout_height="42dp"
                     android:buttonTint="#D4A762"
+                    android:ellipsize="end"
+                    android:maxLines="1"
                     android:text="@string/tab_controls"
                     android:textColor="#F4E7D1"
-                    android:textSize="13sp" />
+                    android:textSize="12sp" />
 
                 <RadioButton
                     android:id="@+id/tab_storage"
                     android:layout_width="match_parent"
                     android:layout_height="42dp"
                     android:buttonTint="#D4A762"
+                    android:ellipsize="end"
+                    android:maxLines="1"
                     android:text="@string/tab_storage"
                     android:textColor="#F4E7D1"
-                    android:textSize="13sp" />
+                    android:textSize="12sp" />
             </RadioGroup>
 
             <Button
                 android:id="@+id/btn_apply_quick_settings"
                 android:layout_width="match_parent"
-                android:layout_height="42dp"
+                android:layout_height="wrap_content"
                 android:background="@drawable/inferno_play"
+                android:minHeight="42dp"
+                android:paddingStart="8dp"
+                android:paddingTop="6dp"
+                android:paddingEnd="8dp"
+                android:paddingBottom="6dp"
                 android:text="@string/btn_save_apply_settings"
                 android:textAllCaps="false"
                 android:textColor="#FFF5E6"
@@ -98,9 +111,14 @@
             <Button
                 android:id="@+id/btn_restart_app"
                 android:layout_width="match_parent"
-                android:layout_height="40dp"
+                android:layout_height="wrap_content"
                 android:layout_marginTop="6dp"
                 android:background="@drawable/inferno_action"
+                android:minHeight="40dp"
+                android:paddingStart="8dp"
+                android:paddingTop="6dp"
+                android:paddingEnd="8dp"
+                android:paddingBottom="6dp"
                 android:text="@string/btn_restart_app"
                 android:textAllCaps="false"
                 android:textColor="#D4A762"
@@ -223,6 +241,30 @@
                         android:text="@string/battery_guard"
                         android:textColor="#F4E7D1"
                         android:textSize="12.5sp" />
+
+                    <TextView
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="@string/label_launcher_language"
+                        android:textColor="#F4E7D1"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+
+                    <Spinner
+                        android:id="@+id/spinner_launcher_language"
+                        android:layout_width="match_parent"
+                        android:layout_height="38dp"
+                        android:layout_marginTop="4dp"
+                        android:background="@drawable/bg_spinner_field" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="3dp"
+                        android:layout_marginBottom="8dp"
+                        android:text="@string/desc_launcher_language"
+                        android:textColor="#A89884"
+                        android:textSize="10.5sp" />
 
                     <TextView
                         android:layout_width="wrap_content"
@@ -420,6 +462,24 @@
                         android:layout_marginTop="2dp"
                         android:layout_marginBottom="8dp"
                         android:text="@string/desc_a6xx_compat"
+                        android:textColor="#A89884"
+                        android:textSize="11sp" />
+
+                    <androidx.appcompat.widget.SwitchCompat
+                        android:id="@+id/switch_native_renderer"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/label_native_renderer"
+                        android:textColor="#F4E7D1"
+                        android:textSize="13sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="2dp"
+                        android:layout_marginBottom="8dp"
+                        android:text="@string/desc_native_renderer"
                         android:textColor="#A89884"
                         android:textSize="11sp" />
 

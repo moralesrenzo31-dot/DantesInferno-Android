@@ -9,12 +9,12 @@
 </p>
 
 <p align="center">
-  <img src="social_preview_1280x640.jpg" alt="Dante's Inferno Port Nativo Android ARM64" width="800" />
+  <img src="cover_banner.png" alt="Dante's Inferno Port Nativo Android ARM64" width="860" />
 </p>
 
 <p align="center">
   <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/latest">
-    <img src="https://img.shields.io/badge/⬇️_Descargar_Último_APK-v1.0.28_(ARM64)-B92C20?style=for-the-badge" alt="Descargar APK" />
+    <img src="https://img.shields.io/badge/⬇️_Descargar_Último_APK-v1.0.29_(ARM64)-B92C20?style=for-the-badge" alt="Descargar APK" />
   </a>
   <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/1">
     <img src="https://img.shields.io/badge/🧪_Reportar_Tus_FPS-Issue_%231-D4A762?style=for-the-badge" alt="Reportar FPS" />
@@ -40,7 +40,21 @@ A diferencia de los emuladores tradicionales o JIT, la recompilación estática 
 
 ---
 
-## ✨ Novedades de `v1.0.28`
+## ✨ Novedades de `v1.0.29`
+
+### ⚡ Renderizador Nativo Vulkan (DiligentCore) y Estabilidad de Fotogramas
+- **Nuevo Renderizador Nativo opcional (DiligentCore Vulkan)** *(Ajustes → Gráficos → Renderizador nativo, requiere reiniciar; Xenos sigue activo por defecto)*: reemplaza la emulación Xenos con renderizado directo a Vulkan, adquisición diferida + presentación asíncrona (100% activa en Adreno), manejo de `VK_SUBOPTIMAL_KHR` (`IDENTITY`), borrados parciales `Clear`/`Resolve`, esténcil y profundidad `D24`, persistencia de caché fuera del hilo de dibujo y reutilización de SRBs/texturas.
+- **Medido en POCO F5 Pro (720p Nativo, Vulkan Qualcomm, 249 s):** **56,10 FPS de media** (mediana 56,73, mín 42,44), **0 tirones > 100 ms** (peor frame 56,75 ms), **0 errores Vulkan** y **audio limpio (`0,0 underruns/s`)**.
+
+### 🌐 Launcher Multi-Idioma y Correcciones para la Comunidad (Issues #1 y #3)
+- **Launcher en 4 idiomas:** **Español, English, Português y Русский** seleccionables desde Ajustes.
+- **Modo Seguro Turnip / Adreno (`noubwc,nolrz`):** opción en *Ajustes → Gráficos* para mitigar pantallas negras en Adreno 6xx o Turnip v27 (Issue #1).
+- **Compatibilidad Mali / GPUs sin compresión BC (Issue #3):** Vulkan ya no exige `geometryShader` ni `fillModeNonSolid` al arrancar, y el renderizador nativo decodifica texturas BC1/BC2/BC3/BC5 por CPU a RGBA8 cuando falta soporte por hardware (p. ej. Mali-G57 / MT6789).
+- **Arranque de superficie en Android 13 y teclas de volumen (Issues #1 y #3):** solicita las dimensiones antes del primer layout, ignora tamaños transitorios `0×0` en `surfaceCreated` (dirigido a Odin 2 Portal en Android 13) y devuelve la pulsación de volumen al sistema si falla el control interno.
+
+---
+
+## ✨ Novedades heredadas de `v1.0.28`
 
 ### 🚀 Optimizaciones Profundas de Motor, GPU Vulkan y Audio
 - **`VkCmdBatcher` v2 para Adreno TBDR + Telemetría GPU por Hardware**: fusiona `VkRenderPass` divididos por enlaces `COMPUTE` y subidas de texturas (`LoadTextureDataFromResidentMemoryImpl`) con seguimiento estricto de `ImageView`/`Framebuffer`/`DescriptorSet`, reduciendo flushes GMEM en Adreno y midiendo tiempos reales de GPU con `VK_QUERY_TYPE_TIMESTAMP`.

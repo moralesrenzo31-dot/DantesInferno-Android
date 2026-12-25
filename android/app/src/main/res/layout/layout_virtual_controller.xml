@@ -187,9 +187,8 @@
 
         <TextView
             android:id="@+id/tv_hud_fps"
-            android:layout_width="wrap_content"
+            android:layout_width="56dp"
             android:layout_height="wrap_content"
-            android:minWidth="46dp"
             android:gravity="center"
             android:maxLines="1"
             android:fontFamily="monospace"
@@ -201,10 +200,9 @@
 
         <TextView
             android:id="@+id/tv_hud_frametime"
-            android:layout_width="wrap_content"
+            android:layout_width="48dp"
             android:layout_height="wrap_content"
             android:layout_marginStart="6dp"
-            android:minWidth="38dp"
             android:gravity="center"
             android:maxLines="1"
             android:fontFamily="monospace"

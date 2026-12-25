@@ -192,9 +192,14 @@ public class VirtualDpadView extends View {
             }
 
             case MotionEvent.ACTION_MOVE: {
-                int pointerIndex = event.findPointerIndex(activePointerId);
-                if (pointerIndex != -1) {
-                    updateDpadState(event.getX(pointerIndex), event.getY(pointerIndex));
+                if (activePointerId != -1) {
+                    int pointerIndex = event.findPointerIndex(activePointerId);
+                    if (pointerIndex != -1) {
+                        updateDpadState(event.getX(pointerIndex), event.getY(pointerIndex));
+                    } else {
+                        // Pointer vanished (e.g. HyperOS edge gesture): never leave a direction stuck!
+                        resetDpad();
+                    }
                     return true;
                 }
                 break;

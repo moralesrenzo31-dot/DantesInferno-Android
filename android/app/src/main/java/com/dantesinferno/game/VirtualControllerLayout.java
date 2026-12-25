@@ -502,7 +502,7 @@ public class VirtualControllerLayout extends RelativeLayout {
                                 fpsColor = 0xFFFF8060;
                             }
                         } else {
-                            fpsText = "-- FPS";
+                            fpsText = getContext().getString(R.string.hud_fps_placeholder);
                             fpsColor = 0xFFA69884;
                         }
                         if (!fpsText.equals(mLastFpsText)) {
@@ -518,7 +518,7 @@ public class VirtualControllerLayout extends RelativeLayout {
                     if (tvHudFrametime != null) {
                         final String ftText = (nativeFt > 0.0f)
                             ? (Math.round(nativeFt) + " ms")
-                            : "-- ms";
+                            : getContext().getString(R.string.hud_frametime_placeholder);
                         if (!ftText.equals(mLastFtText)) {
                             mLastFtText = ftText;
                             tvHudFrametime.setText(ftText);
@@ -544,10 +544,16 @@ public class VirtualControllerLayout extends RelativeLayout {
         mFpsPollingActive = shouldRun;
         if (shouldRun && mFpsPollRunnable != null) {
             stats.reset();
-            mLastFpsText = getContext().getString(R.string.hud_fps_placeholder);
-            mLastFtText = getContext().getString(R.string.hud_frametime_placeholder);
-            tvHudFps.setText(mLastFpsText);
-            tvHudFrametime.setText(mLastFtText);
+            String fpsPh = getContext().getString(R.string.hud_fps_placeholder);
+            String ftPh = getContext().getString(R.string.hud_frametime_placeholder);
+            if (!fpsPh.equals(mLastFpsText)) {
+                mLastFpsText = fpsPh;
+                tvHudFps.setText(fpsPh);
+            }
+            if (!ftPh.equals(mLastFtText)) {
+                mLastFtText = ftPh;
+                tvHudFrametime.setText(ftPh);
+            }
             stats.sample(MainActivity.nativeGetGuestFrameCount(), android.os.SystemClock.elapsedRealtime());
             handler.postDelayed(mFpsPollRunnable, 1000L);
         }
@@ -698,6 +704,7 @@ public class VirtualControllerLayout extends RelativeLayout {
                         mLastCamY = event.getY(idx);
                         mSmoothCamX = 0f;
                         mSmoothCamY = 0f;
+                        mCamResetPending = false;
                         handler.removeCallbacks(mResetCamSwipeRunnable);
                         return true;
                     }

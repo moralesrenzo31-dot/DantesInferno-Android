@@ -42,6 +42,11 @@ public class RestartActivity extends Activity {
     }
 
     @Override
+    protected void attachBaseContext(Context newBase) {
+        super.attachBaseContext(LocaleHelper.wrap(newBase));
+    }
+
+    @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         Log.i(TAG, "Isolated restart process initialized; relaunching TitleActivity in " + RESTART_DELAY_MS + "ms");

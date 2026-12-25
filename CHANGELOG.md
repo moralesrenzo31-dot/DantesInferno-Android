@@ -4,6 +4,21 @@ All notable releases of the **Dante's Inferno Native Android ARM64 Port** (Launc
 
 ---
 
+## `v1.0.29` — Optional Native DiligentCore Vulkan Renderer, Multi-Language UI & Community Compatibility Fixes (#1, #3)
+- **APK SHA-256 (`dantes_inferno_arm64.apk`):** `7621c0088be3392a49dd4db008b5c0fa32599deee99b0aa65d85d37dc5f7ab17` (versionCode `29`, matching `v1.0.28` signing certificate for in-place upgrade).
+- **Optional Native Vulkan Renderer (DiligentCore)** *(Settings → Graphics → Native Renderer, requires restart; Xenos remains default)*:
+  - Direct D3D-to-DiligentCore Vulkan translation path with `sub_826769A0` (`D3DDevice_Clear`) hook, partial-rect `Clear`/`Resolve` handling, `Resolve` stencil preservation, and `D24FS8`/`D24S8` depth scale/rounding fixes (visually verified intact in Greed on POCO F5 Pro).
+  - Deferred swapchain image acquisition + overlapped async presentation (max 1 in-flight) with `VK_SUBOPTIMAL_KHR` acceptance on `IDENTITY` surfaces (`100%` deferred/async, `0` errors on Adreno 730).
+  - Off-render-thread pipeline storage & periodic Vulkan PSO cache persistence, direct register capture, per-material SRB caching, texture layout reuse, `FirstIndexLocation` index ring binding, and `PACE`/`WSI`/`PSO slow` telemetry.
+  - **Live 249 s gameplay benchmark on POCO F5 Pro (720p Native, Qualcomm OEM Vulkan):** **56.10 FPS weighted avg** (56.73 median, 42.44 min), **0 stutters > 100 ms** (worst frame 56.75 ms), **0 PSO slow stalls**, **0.0 audio underruns/s**, battery 36.5 → 39.0 °C.
+- **Multi-Language Launcher (4 Languages):** added full **English, Español, Português, and Русский** localization with in-app language switching (`LocaleHelper`).
+- **Community Compatibility Fixes (Pending Confirmation on Affected Devices):**
+  - **Issue #1 (POCO F5 / Turnip v27.0.0-R3):** added optional Native Vulkan renderer, **Turnip/Adreno Safe Mode (`noubwc,nolrz`)** toggle in *Settings → Graphics*, and system fallback if hardware volume control fails.
+  - **Issue #3 (Xiaomi 2510DRA23L / MT6789 / Mali-G57):** relaxed Vulkan startup so `geometryShader` and `fillModeNonSolid` are optional instead of hard requirements, and added CPU BC1/BC2/BC3/BC5 → RGBA8 decoding in the native renderer when hardware BC is absent.
+  - **Issue #3 (Odin 2 Portal / Android 13):** requests surface dimensions prior to first layout, avoids re-applying size inside `surfaceCreated`, and ignores transient `0×0` sizes to prevent black-screen startup.
+
+---
+
 ## `v1.0.28` — Adreno TBDR Batcher v2, Full ARM64 Audio DSP, Lifecycle & Multitouch HUD Overhaul
 - **Vulkan GPU (`VkCmdBatcher` v2):** coalesces split `VkRenderPass` chains across mid-pass compute bindings and resident texture uploads (`LoadTextureDataFromResidentMemoryImpl`) with fail-closed `ImageView`/`Framebuffer`/`DescriptorSet` hazard tracking to cut Adreno GMEM tile flushes.
 - **Hardware GPU Profiler:** adds non-blocking `VK_QUERY_TYPE_TIMESTAMP` GPU timing (`gpu_hw`) to live telemetry.

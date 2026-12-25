@@ -45,6 +45,7 @@ public class VirtualJoystickView extends View {
     private Bitmap baseCacheBitmap;
     private Bitmap idleKnobBitmap;
     private Bitmap pressedKnobBitmap;
+    private int knobDim = 0;
     private float knobHalfSize = 0f;
 
     private OnJoystickMoveListener listener;
@@ -125,11 +126,11 @@ public class VirtualJoystickView extends View {
             bc.rotate(90f);
         }
         int pad = Math.max(4, Math.round(3f * density));
-        int kDim = Math.max(8, Math.round((knobRadius + pad) * 2f));
-        knobHalfSize = kDim / 2f;
+        knobDim = Math.max(8, Math.round((knobRadius + pad) * 2f));
+        knobHalfSize = knobDim / 2f;
 
-        idleKnobBitmap = buildKnobBitmap(kDim, false);
-        pressedKnobBitmap = buildKnobBitmap(kDim, true);
+        idleKnobBitmap = buildKnobBitmap(knobDim, false);
+        // pressedKnobBitmap is rasterized lazily on first press.
     }
 
     private Bitmap buildKnobBitmap(int dim, boolean pressed) {
@@ -188,7 +189,15 @@ public class VirtualJoystickView extends View {
             canvas.drawBitmap(baseCacheBitmap, 0f, 0f, null);
         }
 
-        Bitmap knob = isPressed ? pressedKnobBitmap : idleKnobBitmap;
+        Bitmap knob;
+        if (isPressed) {
+            if ((pressedKnobBitmap == null || pressedKnobBitmap.isRecycled()) && knobDim > 0) {
+                pressedKnobBitmap = buildKnobBitmap(knobDim, true);
+            }
+            knob = pressedKnobBitmap;
+        } else {
+            knob = idleKnobBitmap;
+        }
         if (knob != null && !knob.isRecycled()) {
             float left = centerX + fingerX - knobHalfSize;
             float top = centerY + fingerY - knobHalfSize;
@@ -204,10 +213,7 @@ public class VirtualJoystickView extends View {
 
         switch (actionMasked) {
             case MotionEvent.ACTION_DOWN: {
-                // Fresh touch stream: recover cleanly if a prior pointer stream was ever dropped.
-                if (isPressed) {
-                    resetJoystick();
-                }
+                // Fresh touch stream: replace any prior pointer cleanly without spurious neutral dispatch.
                 activePointerId = event.getPointerId(actionIndex);
                 isPressed = true;
                 updatePosition(event.getX(actionIndex), event.getY(actionIndex), true);
@@ -277,12 +283,13 @@ public class VirtualJoystickView extends View {
             listener.onValueChanged(normX, normY);
         }
 
-        // Keep analog input immediate while capping visual knob redraws to <= 30 Hz (>= 4px)
+        // Keep analog input immediate while capping visual knob redraws to <= 30 Hz (>= 2dp)
         // for responsive feedback without flooding HWUI RenderThread.
         long nowMs = SystemClock.uptimeMillis();
         float ddx = fingerX - lastDrawnFingerX;
         float ddy = fingerY - lastDrawnFingerY;
-        boolean movedEnough = Float.isNaN(lastDrawnFingerX) || (ddx * ddx + ddy * ddy) >= 16.0f;
+        float minMovePx = Math.max(4.0f, 2.0f * density);
+        boolean movedEnough = Float.isNaN(lastDrawnFingerX) || (ddx * ddx + ddy * ddy) >= (minMovePx * minMovePx);
         if (forceDraw || (movedEnough && (nowMs - lastDrawInvalidateMs) >= 33L)) {
             lastDrawnFingerX = fingerX;
             lastDrawnFingerY = fingerY;

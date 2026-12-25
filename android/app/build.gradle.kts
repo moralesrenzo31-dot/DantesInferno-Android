@@ -14,8 +14,8 @@ android {
         targetSdk = 34
         // versionCode is injected by CI as github.run_number via -PversionCode=<N>.
         // Local/manual builds increment versionCode on every release install.
-        versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 28
-        versionName = "1.0.28"
+        versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 29
+        versionName = "1.0.29"
 
         ndk {
             abiFilters.add("arm64-v8a")

@@ -56,6 +56,8 @@ bool PresentationActive() noexcept;
 uint64_t PresentedFrames() noexcept;
 uint32_t SurfaceErrors() noexcept;
 uint64_t CompiledPipelines() noexcept;
+void SetXenosHostRenderingDisabled(bool disabled) noexcept;
+bool IsXenosHostRenderingDisabled() noexcept;
 }  // namespace dantes
 
 static bool SDLCALL AndroidSurfaceLifecycleEventWatch(void* /*userdata*/, SDL_Event* event) {
@@ -116,11 +118,12 @@ int rex::ui::SDLWindowedAppContext::RunMainMessageLoop() {
         std::chrono::steady_clock::now().time_since_epoch()).count();
     if (now_ms >= next_check_ms) {
       next_check_ms = now_ms + 250;
+      const bool xenos_bypass = dantes::IsXenosHostRenderingDisabled();
       const bool active = foreground && windows_.size() == 1 && paint_event_type_ != 0 &&
-                          dantes::PresentationActive();
+                          (xenos_bypass || dantes::PresentationActive());
       const auto frames = g_guest_frame_count.load(std::memory_order_relaxed);
       const auto presents = dantes::PresentedFrames();
-      if (watch.check(now_ms, frames, presents, active)) {
+      if (!xenos_bypass && watch.check(now_ms, frames, presents, active)) {
         // The SDK sets paint_pending_ before posting to SDL. If that event
         // disappears, RequestPaint alone can never enqueue a replacement.
         // Route a normal coalesced paint on its owning thread to clear it.
@@ -173,9 +176,11 @@ struct GraphicsConfig {
   int present_mode = 0;
   int anisotropic = 0; // 0 = off by default on mobile
   int perf_profile = 0; // 0 = balanced (720p mid-high), 1 = quality (1080p flagship)
+  int output_edge = 720; // 720, 1080, 540, or 0 (native display)
   int user_language = 5; // XLanguage: 1=EN, 3=DE, 4=FR, 5=ES, 6=IT, 9=PT, 12=RU
   double ultrawide_aspect = 0.0; // 0.0 = 16:9 letterboxed, >0 = fullscreen Hor+ aspect
   bool fifo_relaxed = true;
+  bool use_native_renderer = false;
   std::string guest_resolution = "720p";
   bool extended_configured = false;
   bool configured = false;
@@ -225,6 +230,8 @@ void ApplyGraphicsConfig() {
   int safe_threads = g_graphics_config.pipeline_threads;
   if (safe_threads <= 0) {
     safe_threads = 2;
+  } else if (safe_threads > 4) {
+    safe_threads = 4;
   }
   rex::cvar::SetFlagByName("vulkan_pipeline_creation_threads", std::to_string(safe_threads));
 
@@ -237,9 +244,12 @@ void ApplyGraphicsConfig() {
   rex::cvar::SetFlagByName("log_high_frequency_kernel_calls", "false");
 
   // Eliminate synchronous GPU->CPU pipeline stalls, redundant MSAA/UNORM16 bandwidth,
-  // Qualcomm sparse-buffer crashes, and dynamic-rendering GMEM/SYSMEM overhead on Adreno TBDR
-  // (use explicit VkRenderPass FBO path for both Qualcomm OEM and Mesa Turnip).
+  // Qualcomm sparse-buffer crashes, dynamic-rendering GMEM/SYSMEM overhead on Adreno TBDR,
+  // and hard geometryShader/fillModeNonSolid device rejections on ARM Mali-G57/Valhall GPUs.
+  rex::cvar::SetFlagByName("vulkan_require_geometry_shader", "false");
+  rex::cvar::SetFlagByName("vulkan_require_fill_mode_non_solid", "false");
   rex::cvar::SetFlagByName("vulkan_sparse_shared_memory", "false");
+  rex::cvar::SetFlagByName("gpu_allow_invalid_fetch_constants", "true");
   rex::cvar::SetFlagByName("render_target_path_vulkan", "fbo");
   rex::cvar::SetFlagByName("gamma_render_target_as_unorm16", "false");
   rex::cvar::SetFlagByName("vulkan_dynamic_rendering", "false");
@@ -317,15 +327,31 @@ void ApplyGraphicsConfig() {
       rex::cvar::SetFlagByName("present_letterbox", "false");
       // Skip clearing the swapchain attachment before full-screen edge-to-edge blit
       rex::cvar::SetFlagByName("present_render_pass_clear", "false");
+      rex::cvar::SetFlagByName("dante_ui_16_9", "false");
     } else {
       rex::cvar::SetFlagByName("ultrawide_target_aspect", "0.0");
       g_ultrawide_target_aspect = 0.0f;
       rex::cvar::SetFlagByName("present_letterbox", "true");
       rex::cvar::SetFlagByName("present_render_pass_clear", "true");
+      rex::cvar::SetFlagByName("dante_ui_16_9", "true");
     }
   }
 
-  MAIN_LOGI("Applied Graphics Config: res=%d, vsync=%d(eff=%d), effect=%s, aniso=%d, async=%d, threads=%d, mode=%d, perf=%d, fps_cap=%d, lang=%d, aspect=%.4f, dyn_render=0",
+  if (g_graphics_config.use_native_renderer) {
+    rex::cvar::SetFlagByName("renderer", "dante");
+    rex::cvar::SetFlagByName("gpu_host_rendering", "false");
+    rex::cvar::SetFlagByName("store_shaders", "false");
+    // Keep internal render targets at exact 1x1 (1280x720) matching stock ReXGlue v0.10.0
+    // SpirvShaderTranslator (which lacks dynamic fractional draw_resolution_scale_x/y).
+    // UltrawideAspectHook/UltrawideXScaleHook handle true Hor+ 20:9 FOV, and the swapchain
+    // surface (720p / 1080p / Native via setFixedSize) blits edge-to-edge with zero distortion.
+    rex::cvar::SetFlagByName("dante_resolution", "");
+    rex::cvar::SetFlagByName("dante_resolution_scale", "1");
+  } else {
+    rex::cvar::SetFlagByName("renderer", "xenos");
+  }
+  MAIN_LOGI("Applied Graphics Config: renderer=%s, res=%d, vsync=%d(eff=%d), effect=%s, aniso=%d, async=%d, threads=%d, mode=%d, perf=%d, fps_cap=%d, lang=%d, aspect=%.4f, dyn_render=0",
+            g_graphics_config.use_native_renderer ? "dante" : "xenos",
             g_graphics_config.res_scale, g_graphics_config.vsync, effective_vsync,
             g_graphics_config.present_effect.c_str(),
             g_graphics_config.anisotropic, g_graphics_config.async_shaders, safe_threads,
@@ -338,6 +364,12 @@ int RunWindowedApp(int argc, char** argv) {
   rex::memory::AndroidInitialize();
   rex::thread::AndroidInitialize();
   rex::filesystem::AndroidInitialize();
+  dantes::ResetBootDiagnostics();
+  dantes::WriteBootDiagnosticLine(
+      std::string("Boot start: renderer=") +
+      (g_graphics_config.use_native_renderer ? "dante" : "xenos") +
+      " output_edge=" + std::to_string(g_graphics_config.output_edge) +
+      " perf=" + std::to_string(g_graphics_config.perf_profile));
 
   // CRITICAL: Initialize AdrenoTools / Turnip driver BEFORE any Vulkan initialization!
   // ReXApp::SetupPresentation() creates the VkInstance and VkDevice during OnInitialize().
@@ -351,8 +383,11 @@ int RunWindowedApp(int argc, char** argv) {
 #endif
   auto remaining = rex::cvar::Init(argc, argv);
 
+  rex::cvar::SetFlagByName("vulkan_require_geometry_shader", "false");
+  rex::cvar::SetFlagByName("vulkan_require_fill_mode_non_solid", "false");
   rex::cvar::SetFlagByName("async_shader_compilation", "true");
   rex::cvar::SetFlagByName("vulkan_async_skip_incomplete_frames", "false");
+  rex::cvar::SetFlagByName("gpu_allow_invalid_fetch_constants", "true");
   rex::cvar::SetFlagByName("render_target_path_vulkan", "fbo");
   rex::cvar::SetFlagByName("gamma_render_target_as_unorm16", "false");
   rex::cvar::SetFlagByName("vulkan_dynamic_rendering", "false");
@@ -376,8 +411,8 @@ int RunWindowedApp(int argc, char** argv) {
 
   rex::cvar::SetFlagByName("texture_cache_memory_limit_soft", "512");
   rex::cvar::SetFlagByName("texture_cache_memory_limit_hard", "768");
-  rex::cvar::SetFlagByName("texture_cache_memory_limit_render_to_texture", "96");
-  rex::cvar::SetFlagByName("texture_cache_memory_limit_soft_lifetime", "90");
+  rex::cvar::SetFlagByName("texture_cache_memory_limit_render_to_texture", "192");
+  rex::cvar::SetFlagByName("texture_cache_memory_limit_soft_lifetime", "120");
   rex::cvar::SetFlagByName("vsync", "true");
   rex::cvar::SetFlagByName("vulkan_allow_present_mode_immediate", "true");
   rex::cvar::SetFlagByName("vulkan_allow_present_mode_mailbox", "true");
@@ -426,7 +461,12 @@ int RunWindowedApp(int argc, char** argv) {
     auto user_data = ext_base / "user_data";
     std::error_code ec;
     std::filesystem::create_directories(user_data, ec);
-    std::filesystem::path cache_data("/data/user/0/com.dantesinferno.game/files/shader_cache");
+    const char* internal_dir = std::getenv("DANTES_INTERNAL_FILES_DIR");
+    std::filesystem::path internal_base =
+        (internal_dir && *internal_dir)
+            ? std::filesystem::path(internal_dir)
+            : std::filesystem::path("/data/user/0/com.dantesinferno.game/files");
+    std::filesystem::path cache_data = internal_base / "shader_cache";
     if (!std::filesystem::create_directories(cache_data, ec) &&
         !std::filesystem::is_directory(cache_data, ec)) {
       cache_data = ext_base / "cache";
@@ -544,6 +584,10 @@ int RunWindowedApp(int argc, char** argv) {
     MAIN_LOGI("Calling app->OnInitialize()...");
     bool init_ok = app->OnInitialize();
     MAIN_LOGI("app->OnInitialize() returned: %s", init_ok ? "SUCCESS" : "FAILED");
+    dantes::WriteBootDiagnosticLine(std::string("OnInitialize: ") + (init_ok ? "SUCCESS" : "FAILED"));
+    if (!init_ok && dantes::GetLastBootError().empty()) {
+      dantes::SetLastBootError("Engine initialization failed. Check Android/data/com.dantesinferno.game/files/logs/last_boot.log");
+    }
 
     result = init_ok ? app_context.RunMainMessageLoop() : EXIT_FAILURE;
     MAIN_LOGI("RunMainMessageLoop() exited with code: %d. Beginning teardown...", result);
@@ -577,6 +621,8 @@ void ApplyPostGpuPluginConfig() {
   int safe_threads = g_graphics_config.pipeline_threads;
   if (safe_threads <= 0) {
     safe_threads = 2;
+  } else if (safe_threads > 4) {
+    safe_threads = 4;
   }
   const int safe_res_scale = (g_graphics_config.res_scale <= 1) ? 1 : g_graphics_config.res_scale;
   const bool async_enabled = g_graphics_config.async_shaders;
@@ -593,21 +639,35 @@ void ApplyPostGpuPluginConfig() {
     }
   };
 
-  // Critical Adreno / Qualcomm OEM stability & performance GPU cvars
+  // Critical Adreno / Mali / Qualcomm OEM & Turnip stability/performance GPU cvars
+  apply_flag("vulkan_require_geometry_shader", "false");
+  apply_flag("vulkan_require_fill_mode_non_solid", "false");
   apply_flag("vulkan_sparse_shared_memory", "false");
+  apply_flag("gpu_allow_invalid_fetch_constants", "true");
   apply_flag("render_target_path_vulkan", "fbo");
   apply_flag("gamma_render_target_as_unorm16", "false");
   apply_flag("vulkan_dynamic_rendering", "false");
   apply_flag("vulkan_submit_on_primary_buffer_end", "false");
   apply_flag("clear_memory_page_state", "false");
+  apply_flag("direct_host_resolve", "true");
+  apply_flag("pre_mask_resolve_l2_block", "true");
+  apply_flag("mrt_edram_used_range_clamp_to_min", "true");
   apply_flag("vulkan_force_expand_rectangle_lists_in_vs", "true");
   apply_flag("vulkan_force_expand_point_sprites_in_vs", "true");
   apply_flag("vulkan_force_convert_quad_lists_to_triangle_lists", "true");
   apply_flag("force_convert_quad_lists_to_triangle_lists", "true");
+  apply_flag("force_convert_triangle_fans_to_lists", "false");
+  apply_flag("force_convert_line_loops_to_strips", "false");
   apply_flag("primitive_processor_cache_min_indices", "1024");
   apply_flag("async_shader_compilation", async_enabled ? "true" : "false");
   apply_flag("vulkan_async_skip_incomplete_frames", "false");
-  apply_flag("store_shaders", "true");
+  apply_flag("store_shaders", g_graphics_config.use_native_renderer ? "false" : "true");
+  if (g_graphics_config.use_native_renderer) {
+    apply_flag("renderer", "dante");
+    apply_flag("gpu_host_rendering", "false");
+  } else {
+    apply_flag("renderer", "xenos");
+  }
 
   apply_flag("readback_resolve", "none");
   apply_flag("vulkan_readback_resolve", "false");
@@ -640,15 +700,20 @@ void ApplyPostGpuPluginConfig() {
   }
 
   MAIN_LOGI("Post-dlopen GPU cvar apply: applied_ok=%d failed=%d "
-            "(sparse=%s, rt_path=%s, unorm16=%s, dyn_render=%s, submit_prim=%s, clear_mem=%s, "
-            "rect_vs=%s, point_vs=%s, quad_tri=%s, prim_cache=%s, rtt_mb=%s, async=%s, skip_inc=%s, store_shaders=%s, threads=%s, scale=%s, aniso=%s, vsync=%s)",
+            "(sparse=%s, inv_fetch=%s, rt_path=%s, unorm16=%s, dyn_render=%s, submit_prim=%s, clear_mem=%s, "
+            "dhr=%s, pre_l2=%s, mrt_clamp=%s, rect_vs=%s, point_vs=%s, quad_tri=%s, prim_cache=%s, "
+            "rtt_mb=%s, async=%s, skip_inc=%s, store_shaders=%s, threads=%s, scale=%s, aniso=%s, vsync=%s)",
             applied_ok, failed,
             rex::cvar::GetFlagByName("vulkan_sparse_shared_memory").c_str(),
+            rex::cvar::GetFlagByName("gpu_allow_invalid_fetch_constants").c_str(),
             rex::cvar::GetFlagByName("render_target_path_vulkan").c_str(),
             rex::cvar::GetFlagByName("gamma_render_target_as_unorm16").c_str(),
             rex::cvar::GetFlagByName("vulkan_dynamic_rendering").c_str(),
             rex::cvar::GetFlagByName("vulkan_submit_on_primary_buffer_end").c_str(),
             rex::cvar::GetFlagByName("clear_memory_page_state").c_str(),
+            rex::cvar::GetFlagByName("direct_host_resolve").c_str(),
+            rex::cvar::GetFlagByName("pre_mask_resolve_l2_block").c_str(),
+            rex::cvar::GetFlagByName("mrt_edram_used_range_clamp_to_min").c_str(),
             rex::cvar::GetFlagByName("vulkan_force_expand_rectangle_lists_in_vs").c_str(),
             rex::cvar::GetFlagByName("vulkan_force_expand_point_sprites_in_vs").c_str(),
             rex::cvar::GetFlagByName("vulkan_force_convert_quad_lists_to_triangle_lists").c_str(),
@@ -695,6 +760,39 @@ Java_com_dantesinferno_game_MainActivity_setConfigDirEnv(JNIEnv* env, jclass /* 
 }
 
 extern "C" JNIEXPORT void JNICALL
+Java_com_dantesinferno_game_MainActivity_setInternalFilesDirEnv(JNIEnv* env, jclass /* clazz */, jstring path) {
+  if (!path) return;
+  const char* native_str = env->GetStringUTFChars(path, nullptr);
+  if (native_str) {
+    setenv("DANTES_INTERNAL_FILES_DIR", native_str, 1);
+    MAIN_LOGI("JNI: setenv DANTES_INTERNAL_FILES_DIR=%s", native_str);
+    env->ReleaseStringUTFChars(path, native_str);
+  }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_dantesinferno_game_MainActivity_nativeSetOutputEdge(JNIEnv* /* env */, jclass /* clazz */, jint edge) {
+  g_graphics_config.output_edge = edge;
+  MAIN_LOGI("JNI: nativeSetOutputEdge -> %d", edge);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_dantesinferno_game_MainActivity_nativeGetIsoProgress(JNIEnv* env, jclass /* clazz */, jlongArray out_arr) {
+  if (!out_arr || env->GetArrayLength(out_arr) < 3) return;
+  bool active = false;
+  uint64_t copied = 0, total = 0;
+  dantes::android::GetIsoInstallProgress(active, copied, total);
+  jlong vals[3] = {active ? 1 : 0, static_cast<jlong>(copied), static_cast<jlong>(total)};
+  env->SetLongArrayRegion(out_arr, 0, 3, vals);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_dantesinferno_game_MainActivity_nativeGetLastBootError(JNIEnv* env, jclass /* clazz */) {
+  std::string err = dantes::GetLastBootError();
+  return env->NewStringUTF(err.c_str());
+}
+
+extern "C" JNIEXPORT void JNICALL
 Java_com_dantesinferno_game_MainActivity_nativeOnIsoPicked(JNIEnv* env, jobject /* thiz */, jstring path) {
   if (!path) {
     dantes::android::SetPendingIsoPath("");
@@ -707,6 +805,14 @@ Java_com_dantesinferno_game_MainActivity_nativeOnIsoPicked(JNIEnv* env, jobject 
     MAIN_LOGI("JNI: setenv DANTES_INSTALL_ISO=%s", native_str);
     env->ReleaseStringUTFChars(path, native_str);
   }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_dantesinferno_game_MainActivity_nativeSetNativeRenderer(
+    JNIEnv* /* env */, jclass /* clazz */, jboolean enabled) {
+  g_graphics_config.use_native_renderer = (enabled == JNI_TRUE);
+  MAIN_LOGI("JNI: nativeSetNativeRenderer -> %s",
+            g_graphics_config.use_native_renderer ? "dante (DiligentCore/Vulkan)" : "xenos");
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -809,11 +915,13 @@ Java_com_dantesinferno_game_MainActivity_nativeApplyLiveSettings(
     g_ultrawide_target_aspect = static_cast<float>(ultrawide_aspect);
     rex::cvar::SetFlagByName("present_letterbox", "false");
     rex::cvar::SetFlagByName("present_render_pass_clear", "false");
+    rex::cvar::SetFlagByName("dante_ui_16_9", "false");
   } else {
     rex::cvar::SetFlagByName("ultrawide_target_aspect", "0.0");
     g_ultrawide_target_aspect = 0.0f;
     rex::cvar::SetFlagByName("present_letterbox", "true");
     rex::cvar::SetFlagByName("present_render_pass_clear", "true");
+    rex::cvar::SetFlagByName("dante_ui_16_9", "true");
   }
   MAIN_LOGI("JNI: nativeApplyLiveSettings effect=%s aniso=%d aspect=%.4f",
             g_graphics_config.present_effect.c_str(), anisotropic, ultrawide_aspect);

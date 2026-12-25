@@ -24,6 +24,16 @@ namespace dantes {
 // executable default.xex is the marker the rest of the runtime keys off).
 bool IsGameDataInstalled(const std::filesystem::path& game_root);
 
+// Case-insensitive lookup for default.xex inside game_root (returns empty path if absent).
+std::filesystem::path FindDefaultXex(const std::filesystem::path& game_root);
+
+// Compact startup diagnostic log (< 4 KB, written only at boot milestones, zero runtime cost)
+// and last fatal boot error surfaced to Android UI if initialization fails.
+void ResetBootDiagnostics();
+void WriteBootDiagnosticLine(const std::string& line);
+void SetLastBootError(const std::string& error);
+std::string GetLastBootError();
+
 // Extracts every file of the disc image's game partition into game_root.
 // copied_bytes / total_bytes may be null (headless use). Files already
 // present with the correct size are skipped, so an interrupted extraction
@@ -42,6 +52,7 @@ void ShowIsoInstallWizard(rex::ui::ImGuiDrawer* drawer,
 namespace android {
 void SetPendingIsoPath(const std::string& path);
 std::filesystem::path ConsumePendingIsoPath();
+void GetIsoInstallProgress(bool& active, uint64_t& copied_bytes, uint64_t& total_bytes);
 }  // namespace android
 #endif
 

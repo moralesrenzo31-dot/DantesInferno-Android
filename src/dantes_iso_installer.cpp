@@ -36,6 +36,10 @@ static std::condition_variable g_iso_picker_cv;
 static std::string g_pending_iso_path;
 static bool g_iso_picker_done = false;
 
+static std::atomic<bool> g_iso_progress_active{false};
+static std::atomic<uint64_t> g_iso_progress_copied{0};
+static std::atomic<uint64_t> g_iso_progress_total{0};
+
 void SetPendingIsoPath(const std::string& path) {
   std::unique_lock<std::mutex> lock(g_iso_picker_mutex);
   g_pending_iso_path = path;
@@ -57,10 +61,45 @@ std::filesystem::path ConsumePendingIsoPath() {
   }
   return g_pending_iso_path;
 }
+
+void GetIsoInstallProgress(bool& active, uint64_t& copied_bytes, uint64_t& total_bytes) {
+  active = g_iso_progress_active.load(std::memory_order_acquire);
+  copied_bytes = g_iso_progress_copied.load(std::memory_order_relaxed);
+  total_bytes = g_iso_progress_total.load(std::memory_order_relaxed);
+}
 }  // namespace android
 #endif
 
 namespace {
+
+static std::mutex g_boot_diag_mutex;
+static std::string g_last_boot_error;
+
+static std::filesystem::path BootDiagPath() {
+  const char* cfg_dir = std::getenv("DANTES_CONFIG_DIR");
+  std::filesystem::path base =
+      (cfg_dir && *cfg_dir)
+          ? std::filesystem::path(cfg_dir)
+          : std::filesystem::path("/storage/emulated/0/Android/data/com.dantesinferno.game/files");
+  return base / "logs" / "last_boot.log";
+}
+
+static bool EqualsIgnoreCase(std::string_view a, std::string_view b) {
+  if (a.size() != b.size()) return false;
+  for (size_t i = 0; i < a.size(); ++i) {
+    unsigned char ca = static_cast<unsigned char>(a[i]);
+    unsigned char cb = static_cast<unsigned char>(b[i]);
+    if (ca >= 'A' && ca <= 'Z') ca = static_cast<unsigned char>(ca - 'A' + 'a');
+    if (cb >= 'A' && cb <= 'Z') cb = static_cast<unsigned char>(cb - 'A' + 'a');
+    if (ca != cb) return false;
+  }
+  return true;
+}
+
+static bool IsRootDefaultXex(const std::filesystem::path& rel_path) {
+  return !rel_path.has_parent_path() &&
+         EqualsIgnoreCase(rel_path.filename().string(), "default.xex");
+}
 
 // ----------------------------------------------------------------------------
 // Minimal read-only XDVDFS (GDF) reader — the filesystem used by Xbox and
@@ -319,9 +358,76 @@ std::filesystem::path PickIsoFile() {
 
 }  // namespace
 
-bool IsGameDataInstalled(const std::filesystem::path& game_root) {
+std::filesystem::path FindDefaultXex(const std::filesystem::path& game_root) {
   std::error_code ec;
-  return std::filesystem::is_regular_file(game_root / "default.xex", ec) && !ec;
+  auto exact = game_root / "default.xex";
+  if (std::filesystem::is_regular_file(exact, ec) && !ec) {
+    return exact;
+  }
+  ec.clear();
+  if (!std::filesystem::is_directory(game_root, ec) || ec) {
+    return {};
+  }
+  for (const auto& entry : std::filesystem::directory_iterator(game_root, ec)) {
+    if (ec) break;
+    std::error_code f_ec;
+    if (entry.is_regular_file(f_ec) && !f_ec &&
+        EqualsIgnoreCase(entry.path().filename().string(), "default.xex")) {
+      return entry.path();
+    }
+  }
+  return {};
+}
+
+bool IsGameDataInstalled(const std::filesystem::path& game_root) {
+  return !FindDefaultXex(game_root).empty();
+}
+
+void ResetBootDiagnostics() {
+  std::lock_guard<std::mutex> lk(g_boot_diag_mutex);
+  g_last_boot_error.clear();
+#if defined(__ANDROID__)
+  auto path = BootDiagPath();
+  std::error_code ec;
+  std::filesystem::create_directories(path.parent_path(), ec);
+  std::ofstream out(path, std::ios::out | std::ios::trunc);
+  if (out) {
+    out << "=== Dante's Inferno Android Boot Log ===\n";
+  }
+#endif
+}
+
+void WriteBootDiagnosticLine(const std::string& line) {
+  std::lock_guard<std::mutex> lk(g_boot_diag_mutex);
+#if defined(__ANDROID__)
+  __android_log_print(ANDROID_LOG_INFO, "DantesBoot", "%s", line.c_str());
+  auto path = BootDiagPath();
+  std::error_code ec;
+  std::filesystem::create_directories(path.parent_path(), ec);
+  std::ofstream out(path, std::ios::out | std::ios::app);
+  if (out) {
+    out << line << "\n";
+  }
+#else
+  (void)line;
+#endif
+}
+
+void SetLastBootError(const std::string& error) {
+  {
+    std::lock_guard<std::mutex> lk(g_boot_diag_mutex);
+    if (g_last_boot_error.empty() && !error.empty()) {
+      g_last_boot_error = error;
+    }
+  }
+  if (!error.empty()) {
+    WriteBootDiagnosticLine("ERROR: " + error);
+  }
+}
+
+std::string GetLastBootError() {
+  std::lock_guard<std::mutex> lk(g_boot_diag_mutex);
+  return g_last_boot_error;
 }
 
 bool InstallGameDataFromIso(const std::filesystem::path& iso_path,
@@ -330,9 +436,24 @@ bool InstallGameDataFromIso(const std::filesystem::path& iso_path,
                             std::atomic<uint64_t>* total_bytes,
                             std::string& error) {
 #if defined(__ANDROID__)
+  struct IsoProgressGuard {
+    IsoProgressGuard() {
+      android::g_iso_progress_copied.store(0, std::memory_order_relaxed);
+      android::g_iso_progress_total.store(0, std::memory_order_relaxed);
+      android::g_iso_progress_active.store(true, std::memory_order_release);
+    }
+    ~IsoProgressGuard() {
+      android::g_iso_progress_active.store(false, std::memory_order_release);
+    }
+  } progress_guard;
+  std::atomic<uint64_t>* effective_copied = copied_bytes ? copied_bytes : &android::g_iso_progress_copied;
+  std::atomic<uint64_t>* effective_total = total_bytes ? total_bytes : &android::g_iso_progress_total;
   __android_log_print(ANDROID_LOG_INFO, "DantesISO",
                       "InstallGameDataFromIso: Starting extraction from '%s' to '%s'",
                       iso_path.string().c_str(), game_root.string().c_str());
+#else
+  std::atomic<uint64_t>* effective_copied = copied_bytes;
+  std::atomic<uint64_t>* effective_total = total_bytes;
 #endif
   XdvdfsImageReader reader;
   if (!reader.Open(iso_path, error)) {
@@ -352,7 +473,7 @@ bool InstallGameDataFromIso(const std::filesystem::path& iso_path,
     return false;
   }
   const auto xex = std::find_if(files.begin(), files.end(), [](const DiscFileEntry& f) {
-    return f.relative_path == "default.xex";
+    return IsRootDefaultXex(f.relative_path);
   });
   if (xex == files.end()) {
     error =
@@ -375,9 +496,12 @@ bool InstallGameDataFromIso(const std::filesystem::path& iso_path,
   for (const auto& f : files) {
     total += f.size;
   }
-  if (total_bytes) {
-    total_bytes->store(total, std::memory_order_relaxed);
+  if (effective_total) {
+    effective_total->store(total, std::memory_order_relaxed);
   }
+#if defined(__ANDROID__)
+  android::g_iso_progress_total.store(total, std::memory_order_relaxed);
+#endif
   std::error_code ec;
   std::filesystem::create_directories(game_root, ec);
   const auto space = std::filesystem::space(game_root, ec);
@@ -405,8 +529,8 @@ bool InstallGameDataFromIso(const std::filesystem::path& iso_path,
   // launch and resumes. Files already extracted with the right size are
   // skipped, so that resume is cheap.
   std::sort(files.begin(), files.end(), [](const DiscFileEntry& a, const DiscFileEntry& b) {
-    const bool a_is_marker = a.relative_path == "default.xex";
-    const bool b_is_marker = b.relative_path == "default.xex";
+    const bool a_is_marker = IsRootDefaultXex(a.relative_path);
+    const bool b_is_marker = IsRootDefaultXex(b.relative_path);
     if (a_is_marker != b_is_marker) {
       return b_is_marker;
     }
@@ -414,24 +538,32 @@ bool InstallGameDataFromIso(const std::filesystem::path& iso_path,
   });
   size_t extracted_count = 0;
   for (const auto& f : files) {
-    const auto destination = game_root / f.relative_path;
+    // Always write root default.xex as lowercase so case-sensitive Linux/Android filesystems match.
+    const auto destination = IsRootDefaultXex(f.relative_path)
+                                 ? (game_root / "default.xex")
+                                 : (game_root / f.relative_path);
     std::error_code exists_ec;
     if (std::filesystem::is_regular_file(destination, exists_ec) &&
         std::filesystem::file_size(destination, exists_ec) == f.size && !exists_ec) {
-      if (copied_bytes) {
-        copied_bytes->fetch_add(f.size, std::memory_order_relaxed);
+      if (effective_copied) {
+        effective_copied->fetch_add(f.size, std::memory_order_relaxed);
       }
+#if defined(__ANDROID__)
+      if (effective_copied != &android::g_iso_progress_copied) {
+        android::g_iso_progress_copied.fetch_add(f.size, std::memory_order_relaxed);
+      }
+#endif
       continue;
     }
 #if defined(__ANDROID__)
-    if (extracted_count % 20 == 0 || f.relative_path == "default.xex") {
+    if (extracted_count % 20 == 0 || IsRootDefaultXex(f.relative_path)) {
       __android_log_print(ANDROID_LOG_INFO, "DantesISO",
                           "Extracting [%zu/%zu]: %s (%u KB)",
                           extracted_count + 1, files.size(),
                           f.relative_path.string().c_str(), f.size >> 10);
     }
 #endif
-    if (!reader.ExtractFile(f, destination, copied_bytes, error)) {
+    if (!reader.ExtractFile(f, destination, effective_copied, error)) {
 #if defined(__ANDROID__)
       __android_log_print(ANDROID_LOG_ERROR, "DantesISO",
                           "Failed to extract '%s': %s",
@@ -439,6 +571,13 @@ bool InstallGameDataFromIso(const std::filesystem::path& iso_path,
 #endif
       return false;
     }
+#if defined(__ANDROID__)
+    if (effective_copied != &android::g_iso_progress_copied) {
+      android::g_iso_progress_copied.store(
+          effective_copied ? effective_copied->load(std::memory_order_relaxed) : 0,
+          std::memory_order_relaxed);
+    }
+#endif
     extracted_count++;
   }
 #if defined(__ANDROID__)

@@ -66,11 +66,7 @@ public class MainActivity extends SDLActivity {
 
     private void setNativePausedAsync(final boolean paused) {
         mGamePaused = paused;
-        mDisplayHandler.removeCallbacks(mLoadCheck);
         mCadence.resetWindow();
-        if (!paused && mGameResumed && mConfiguredFpsMode == GamePerformance.FPS_MODE_AUTO) {
-            mDisplayHandler.post(mLoadCheck);
-        }
         applyAndroidGameState(!paused);
         updateDynamicGpuTurbo(mThermalStatus);
         try {
@@ -171,19 +167,6 @@ public class MainActivity extends SDLActivity {
             Log.w(TAG, "Battery reports unavailable, using thermal status", ex);
         }
     }
-    private final Runnable mLoadCheck = new Runnable() {
-        @Override public void run() {
-            if (!mGameResumed || mGamePaused || mConfiguredFpsMode != GamePerformance.FPS_MODE_AUTO) return;
-            if (GamePerformance.effectiveFpsLimit(mConfiguredFpsMode, mThermalStatus, mReportedHz) == 60) {
-                mCadence.sample(android.os.SystemClock.elapsedRealtime(),
-                        nativeGetGuestFrameCount(), nativeGetFastFrames());
-                applyFpsLimit(mThermalStatus);
-            } else {
-                mCadence.resetWindow();
-            }
-            mDisplayHandler.postDelayed(this, 2000L);
-        }
-    };
 
     static int activeSessionEdge() {
         return isSessionActive() ? sActiveSession.mSessionEdge : -1;
@@ -196,9 +179,12 @@ public class MainActivity extends SDLActivity {
     // Native JNI bridge
     public static native void setGameRootEnv(String path);
     public static native void setConfigDirEnv(String path);
+    public static native void setInternalFilesDirEnv(String path);
     public static native void nativeOnIsoPicked(String path);
     public static native void nativeSetDriverConfig(String driverDir, String driverName, String hookLibDir, boolean useTurnip, boolean enableTurbo, boolean disableDebug, boolean a6xxCompat);
     public static native void nativeSetGpuTurbo(boolean enable);
+    public static native void nativeSetNativeRenderer(boolean enabled);
+    public static native void nativeSetOutputEdge(int edge);
     public static native void nativeSetGraphicsConfig(int resScale, boolean vsync, String presentEffect, boolean asyncShaders, int pipelineThreads, int presentMode, int anisotropic);
     public static native void nativeSetExtendedConfig(int perfProfile, int userLanguage, double ultrawideAspect, boolean fifoRelaxed, int fpsLimit);
     public static native void nativeSetFpsLimit(int fpsLimit);
@@ -206,10 +192,94 @@ public class MainActivity extends SDLActivity {
     public static native void nativeOnSurfaceDestroyedSync();
     public static native void nativeOnSurfaceReady();
     public static native void nativeApplyLiveSettings(String presentEffect, int anisotropic, double ultrawideAspect);
+    public static native void nativeGetIsoProgress(long[] out);
+    public static native String nativeGetLastBootError();
     public static native long nativeGetGuestFrameCount();
     public static native long nativeGetFastFrames();
     public static native float nativeGetEngineFps();
     public static native float nativeGetEngineFrametime();
+
+    private android.widget.FrameLayout mIsoOverlay;
+    private android.widget.TextView mIsoProgressText;
+    private android.widget.ProgressBar mIsoProgressBar;
+    private final long[] mIsoProgressBuf = new long[3];
+    private final Runnable mIsoProgressPoller = new Runnable() {
+        @Override
+        public void run() {
+            if (isFinishing() || isDestroyed()) return;
+            try {
+                nativeGetIsoProgress(mIsoProgressBuf);
+                boolean active = mIsoProgressBuf[0] != 0;
+                long copied = mIsoProgressBuf[1];
+                long total = mIsoProgressBuf[2];
+                if (active) {
+                    showIsoProgressOverlay(copied, total);
+                    mDisplayHandler.postDelayed(this, 400L);
+                    return;
+                }
+                hideIsoProgressOverlay();
+                if (nativeGetGuestFrameCount() == 0) {
+                    // Continue polling briefly until first game frame renders (covers ISO start latency).
+                    mDisplayHandler.postDelayed(this, 600L);
+                }
+            } catch (Throwable ignored) {}
+        }
+    };
+
+    private void showIsoProgressOverlay(long copiedBytes, long totalBytes) {
+        if (mLayout == null) return;
+        if (mIsoOverlay == null) {
+            mIsoOverlay = new android.widget.FrameLayout(this);
+            mIsoOverlay.setBackgroundColor(0xEE0D0B0A);
+            android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+            box.setOrientation(android.widget.LinearLayout.VERTICAL);
+            box.setGravity(android.view.Gravity.CENTER);
+            int pad = (int) (24 * getResources().getDisplayMetrics().density);
+            box.setPadding(pad, pad, pad, pad);
+
+            mIsoProgressText = new android.widget.TextView(this);
+            mIsoProgressText.setTextColor(0xFFF6E9D3);
+            mIsoProgressText.setTextSize(16f);
+            mIsoProgressText.setGravity(android.view.Gravity.CENTER);
+            box.addView(mIsoProgressText);
+
+            mIsoProgressBar = new android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+            mIsoProgressBar.setMax(100);
+            android.widget.LinearLayout.LayoutParams barLp = new android.widget.LinearLayout.LayoutParams(
+                    (int) (320 * getResources().getDisplayMetrics().density),
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
+            barLp.topMargin = (int) (14 * getResources().getDisplayMetrics().density);
+            box.addView(mIsoProgressBar, barLp);
+
+            android.widget.FrameLayout.LayoutParams boxLp = new android.widget.FrameLayout.LayoutParams(
+                    android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                    android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                    android.view.Gravity.CENTER);
+            mIsoOverlay.addView(box, boxLp);
+            mLayout.addView(mIsoOverlay, new android.widget.RelativeLayout.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        mIsoOverlay.setVisibility(View.VISIBLE);
+        mIsoOverlay.bringToFront();
+        if (totalBytes > 0) {
+            int pct = (int) Math.min(100L, (copiedBytes * 100L) / totalBytes);
+            mIsoProgressBar.setIndeterminate(false);
+            mIsoProgressBar.setProgress(pct);
+            mIsoProgressText.setText(String.format(java.util.Locale.US,
+                    "Extracting Dante's Inferno ISO... %d%% (%.2f / %.2f GB)",
+                    pct, copiedBytes / (1024.0 * 1024.0 * 1024.0), totalBytes / (1024.0 * 1024.0 * 1024.0)));
+        } else {
+            mIsoProgressBar.setIndeterminate(true);
+            mIsoProgressText.setText("Preparing Dante's Inferno ISO extraction...");
+        }
+    }
+
+    private void hideIsoProgressOverlay() {
+        if (mIsoOverlay != null && mIsoOverlay.getVisibility() == View.VISIBLE) {
+            mIsoOverlay.setVisibility(View.GONE);
+        }
+    }
 
     @Override
     protected String[] getLibraries() {
@@ -234,6 +304,11 @@ public class MainActivity extends SDLActivity {
     @Override
     protected String getMainSharedObject() {
         return getApplicationInfo().nativeLibraryDir + "/libdantes_inferno.so";
+    }
+
+    @Override
+    protected void attachBaseContext(Context newBase) {
+        super.attachBaseContext(LocaleHelper.wrap(newBase));
     }
 
     @Override
@@ -288,6 +363,8 @@ public class MainActivity extends SDLActivity {
         if (extraIso != null && !extraIso.isEmpty()) {
             Log.i(TAG, "Consuming pending ISO from Intent extra: " + extraIso);
             nativeOnIsoPicked(extraIso);
+            showIsoProgressOverlay(0, 0);
+            mDisplayHandler.postDelayed(mIsoProgressPoller, 350L);
         }
 
         // Check storage permissions and locate game files
@@ -320,14 +397,28 @@ public class MainActivity extends SDLActivity {
         boolean a6xxCompat = GameConfigManager.isA6xxCompatEnabled(this);
         boolean hasCustomDriver = driverFile.exists();
 
-        if (useTurnip && hasCustomDriver && a6xxCompat) {
+        if (useTurnip && hasCustomDriver) {
             try {
-                // Keep GMEM tiling active for FBO attachment resolves; do not force sysmem.
-                android.system.Os.setenv("TU_DEBUG", "noubwc,nolrz", true);
-                Log.i(TAG, "Early Os.setenv applied: TU_DEBUG=noubwc,nolrz");
+                // Keep GMEM tiling active for FBO attachment resolves; never force sysmem.
+                // Default Turnip uses TU_DEBUG=nolrz to avoid Adreno 725/7xx Turnip v27 LRZ
+                // false depth-culling black screens (e.g. entering Hell) while keeping UBWC fast.
+                // Compatibility Mode also disables UBWC and VkCmdBatcher as a safe fallback.
+                if (a6xxCompat) {
+                    android.system.Os.setenv("TU_DEBUG", "noubwc,nolrz", true);
+                    android.system.Os.setenv("DANTES_DISABLE_VK_BATCHER", "1", true);
+                    Log.i(TAG, "Early Os.setenv applied: TU_DEBUG=noubwc,nolrz, DANTES_DISABLE_VK_BATCHER=1");
+                } else {
+                    android.system.Os.setenv("TU_DEBUG", "nolrz", true);
+                    android.system.Os.setenv("DANTES_DISABLE_VK_BATCHER", "0", true);
+                    Log.i(TAG, "Early Os.setenv applied: TU_DEBUG=nolrz (GMEM+UBWC enabled)");
+                }
             } catch (Throwable t) {
                 Log.w(TAG, "Failed to apply Os.setenv: " + t.getMessage());
             }
+        } else {
+            try {
+                android.system.Os.setenv("DANTES_DISABLE_VK_BATCHER", "0", true);
+            } catch (Throwable ignored) {}
         }
 
         if (useTurnip && hasCustomDriver) {
@@ -363,6 +454,10 @@ public class MainActivity extends SDLActivity {
         if (storageDir != null) {
             setConfigDirEnv(storageDir.getAbsolutePath());
         }
+        File internalDir = getFilesDir();
+        if (internalDir != null) {
+            setInternalFilesDirEnv(internalDir.getAbsolutePath());
+        }
         GameConfigManager.saveTomlConfig(this);
         int resScale = 1;
         boolean vsync = true;
@@ -374,6 +469,11 @@ public class MainActivity extends SDLActivity {
 
         Log.i(TAG, String.format("Applying graphics config: resScale=%d, vsync=%b, effect=%s, asyncShaders=%b, threads=%d, presentMode=%d, aniso=%d",
             resScale, vsync, presentEffect, asyncShaders, pipelineThreads, presentMode, anisotropic));
+
+        boolean useNativeRenderer = GameConfigManager.isNativeRendererEnabled(this);
+        Log.i(TAG, "Applying native renderer mode: " + (useNativeRenderer ? "dante (DiligentCore Vulkan)" : "xenos"));
+        nativeSetNativeRenderer(useNativeRenderer);
+        nativeSetOutputEdge(mSessionEdge);
 
         nativeSetGraphicsConfig(resScale, vsync, presentEffect, asyncShaders, pipelineThreads, presentMode, anisotropic);
 
@@ -461,19 +561,20 @@ public class MainActivity extends SDLActivity {
                 if (event.getAction() == KeyEvent.ACTION_DOWN) {
                     try {
                         AudioManager am = getSystemService(AudioManager.class);
-                        if (am != null) {
-                            if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
-                                am.adjustStreamVolume(AudioManager.STREAM_MUSIC,
-                                        AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI);
-                            } else if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
-                                am.adjustStreamVolume(AudioManager.STREAM_MUSIC,
-                                        AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI);
-                            } else if (event.getRepeatCount() == 0) {
-                                am.adjustStreamVolume(AudioManager.STREAM_MUSIC,
-                                        AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI);
-                            }
+                        if (am == null) return super.dispatchKeyEvent(event);
+                        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) {
+                            am.adjustStreamVolume(AudioManager.STREAM_MUSIC,
+                                    AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI);
+                        } else if (keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+                            am.adjustStreamVolume(AudioManager.STREAM_MUSIC,
+                                    AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI);
+                        } else if (event.getRepeatCount() == 0) {
+                            am.adjustStreamVolume(AudioManager.STREAM_MUSIC,
+                                    AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI);
                         }
-                    } catch (Throwable ignored) {}
+                    } catch (RuntimeException unavailable) {
+                        return super.dispatchKeyEvent(event);
+                    }
                 }
                 return true;
             }
@@ -524,20 +625,30 @@ public class MainActivity extends SDLActivity {
     protected SDLSurface createSDLSurface(Context context) {
         final int outputEdge = selectOutputEdge(context);
         mSessionEdge = outputEdge;
-        Log.i(TAG, "Fixed output short edge for session: " + outputEdge);
+        // Precompute initial fixed buffer dimensions from real landscape display metrics so
+        // the holder has a size request before Android creates SDL's first surface.
+        int preFixedW = -1;
+        int preFixedH = -1;
+        try {
+            android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
+            getWindowManager().getDefaultDisplay().getRealMetrics(dm);
+            int lw = Math.max(dm.widthPixels, dm.heightPixels);
+            int lh = Math.min(dm.widthPixels, dm.heightPixels);
+            if (outputEdge > 0 && lh > outputEdge && lw > 0) {
+                float scale = (float) outputEdge / lh;
+                preFixedW = 2 * Math.max(1, Math.round(lw * scale / 2f));
+                preFixedH = 2 * Math.max(1, Math.round(lh * scale / 2f));
+            }
+        } catch (Throwable ignored) {}
+        final int initFixedW = preFixedW;
+        final int initFixedH = preFixedH;
+        Log.i(TAG, "Fixed output short edge for session: " + outputEdge + " (preFixed=" + initFixedW + "x" + initFixedH + ")");
         SDLSurface surface = new SDLSurface(context) {
-            private int mLastFixedW = -1;
-            private int mLastFixedH = -1;
+            private int mLastFixedW = initFixedW;
+            private int mLastFixedH = initFixedH;
 
             @Override
             public void surfaceCreated(android.view.SurfaceHolder holder) {
-                // Reapply fixed session edge BEFORE super.surfaceCreated() notifies SDL/Vulkan
-                // so HyperOS Android 15 BLAST never triggers a double swapchain recreation race.
-                android.graphics.Rect frame = holder.getSurfaceFrame();
-                if (mLastFixedW > 0 && mLastFixedH > 0 &&
-                        (frame.width() != mLastFixedW || frame.height() != mLastFixedH)) {
-                    holder.setFixedSize(mLastFixedW, mLastFixedH);
-                }
                 super.surfaceCreated(holder);
                 mLastSurfaceRate = Float.NaN;
                 if (hasWindowFocus()) applySurfaceFrameRate();
@@ -568,8 +679,9 @@ public class MainActivity extends SDLActivity {
             protected void onSizeChanged(int w, int h, int oldW, int oldH) {
                 super.onSizeChanged(w, h, oldW, oldH);
                 int shortEdge = Math.min(w, h);
-                if (outputEdge == 0 || shortEdge <= 0 || shortEdge <= outputEdge) {
-                    if (mLastFixedW != 0 || mLastFixedH != 0) {
+                if (shortEdge <= 0) return;
+                if (outputEdge == 0 || shortEdge <= outputEdge) {
+                    if (mLastFixedW > 0 && mLastFixedH > 0) {
                         mLastFixedW = 0;
                         mLastFixedH = 0;
                         getHolder().setSizeFromLayout();
@@ -586,6 +698,11 @@ public class MainActivity extends SDLActivity {
                 }
             }
         };
+        // Request the size before the first layout creates the underlying surface.
+        // Changing it from surfaceCreated can deliver two different sizes during SDL startup.
+        if (initFixedW > 0 && initFixedH > 0) {
+            surface.getHolder().setFixedSize(initFixedW, initFixedH);
+        }
         // The compositor scales the game buffer. Keep the touch area at the full window size.
         surface.setLayoutParams(new android.widget.RelativeLayout.LayoutParams(
                 android.view.ViewGroup.LayoutParams.MATCH_PARENT,
@@ -838,6 +955,16 @@ public class MainActivity extends SDLActivity {
 
     @Override
     protected void onDestroy() {
+        mDisplayHandler.removeCallbacks(mIsoProgressPoller);
+        try {
+            String bootErr = nativeGetLastBootError();
+            if (bootErr != null && !bootErr.isEmpty()) {
+                getSharedPreferences(PREF_NAME, MODE_PRIVATE)
+                    .edit()
+                    .putString(GameConfigManager.PREF_LAST_BOOT_ERROR, bootErr)
+                    .apply();
+            }
+        } catch (Throwable ignored) {}
         unregisterThermalGuard();
         if (sActiveSession == this) {
             sActiveSession = null;
@@ -892,7 +1019,7 @@ public class MainActivity extends SDLActivity {
 
     private void locateGameData() {
         File dir = GameConfigManager.getGameDir(this);
-        File foundDir = (dir != null && new File(dir, "default.xex").exists()) ? dir : null;
+        File foundDir = (GameConfigManager.findDefaultXexInDir(dir) != null) ? dir : null;
 
         String extraIso = getIntent().getStringExtra(GameConfigManager.EXTRA_ISO_PATH);
         if (foundDir != null) {

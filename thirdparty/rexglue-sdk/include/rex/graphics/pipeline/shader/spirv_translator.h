@@ -307,6 +307,12 @@ class SpirvShaderTranslator : public ShaderTranslator {
     uint32_t vertex_index_max;
     float tessellation_factor_range_min;
     float tessellation_factor_range_max;
+#if defined(DANTESINFERNO_NATIVE_RENDERER)
+    // One bit per texture fetch constant: an unsigned normalized fetch from a
+    // fixed-point format. The guest filters these to 16 fractional bits, and
+    // some shaders compare the result against exact values, so it's rounded.
+    uint32_t textures_round_normalized;
+#endif
   };
 
   enum ConstantBuffer : uint32_t {
@@ -879,6 +885,9 @@ class SpirvShaderTranslator : public ShaderTranslator {
     kSystemConstantEdramRTKeepMask,
     kSystemConstantEdramRTClamp,
     kSystemConstantEdramBlendConstant,
+#if defined(DANTESINFERNO_NATIVE_RENDERER)
+    kSystemConstantTexturesRoundNormalized,
+#endif
   };
   spv::Id uniform_system_constants_;
   spv::Id uniform_float_constants_;

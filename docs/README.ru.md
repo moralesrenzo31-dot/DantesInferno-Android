@@ -9,12 +9,12 @@
 </p>
 
 <p align="center">
-  <img src="social_preview_1280x640.jpg" alt="Dante's Inferno Нативный порт Android ARM64" width="800" />
+  <img src="cover_banner.png" alt="Dante's Inferno Нативный порт Android ARM64" width="860" />
 </p>
 
 <p align="center">
   <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/latest">
-    <img src="https://img.shields.io/badge/⬇️_Скачать_APK-v1.0.28_(ARM64)-B92C20?style=for-the-badge" alt="Скачать APK" />
+    <img src="https://img.shields.io/badge/⬇️_Скачать_APK-v1.0.29_(ARM64)-B92C20?style=for-the-badge" alt="Скачать APK" />
   </a>
   <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/1">
     <img src="https://img.shields.io/badge/🧪_Сообщить_FPS-Issue_%231-D4A762?style=for-the-badge" alt="Сообщить FPS" />
@@ -40,7 +40,20 @@
 
 ---
 
-## ✨ Что нового в `v1.0.28`
+## ✨ Что нового в `v1.0.29`
+
+### ⚡ Опциональный нативный рендерер Vulkan (DiligentCore) и плавность кадров
+- **Новый экспериментальный нативный рендерер Vulkan** *(Настройки → Графика → Нативный рендерер, требуется перезапуск; по умолчанию остаётся Xenos)*: отложенный захват изображения и асинхронная презентация, корректная обработка `VK_SUBOPTIMAL_KHR` (`IDENTITY`), частичные `Clear`/`Resolve`, трафарет и глубина `D24`, сохранение кэша пайплайнов в фоне и кэширование SRB/текстур.
+- **Измерено на POCO F5 Pro (720p Нативный):** в среднем **56,10 FPS** (медиана 56,73), **0 фризов > 100 мс** и чистый звук (`0,0 underruns/s`).
+
+### 🌐 Мультиязычный лаунчер и исправления совместимости (Issues #1 и #3)
+- **4 языка интерфейса лаунчера:** **Русский, English, Español и Português**.
+- **Безопасный режим Turnip / Adreno (`noubwc,nolrz`):** переключатель в *Настройки → Графика* против чёрных экранов на Adreno 6xx и Turnip v27 (Issue #1).
+- **Исправления для Mali / без аппаратного BC и Android 13 (Issue #3):** снято обязательное требование `geometryShader`/`fillModeNonSolid` при инициализации Vulkan, добавлено декодирование текстур BC1/2/3/5 на CPU в нативном рендерере, исправлен порядок задания размера поверхности (Odin 2 Portal Android 13) и добавлен безопасный откат кнопок громкости.
+
+---
+
+## ✨ Изменения `v1.0.28`
 
 ### 🚀 Глубокие оптимизации движка, Vulkan GPU и аудио
 - **`VkCmdBatcher` v2 для Adreno TBDR + аппаратные таймстампы GPU**: объединяет раздробленные `VkRenderPass` через привязки compute и загрузки текстур со строгим отслеживанием зависимостей, снижая лишние сбросы GMEM на Adreno и измеряя реальное время GPU (`VK_QUERY_TYPE_TIMESTAMP`).

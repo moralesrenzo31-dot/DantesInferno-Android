@@ -58,6 +58,7 @@ REXCVAR_DEFINE_STRING(gpu_plugin, "", "GPU",
 #include <linux/futex.h>
 #include "android_frame_policy.h"
 #include "android_audio_policy.h"
+#include "dantes_iso_installer.h"
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -69,6 +70,7 @@ REXCVAR_DEFINE_STRING(gpu_plugin, "", "GPU",
 #include <SDL3/SDL_audio.h>
 #include <SDL3/SDL_events.h>
 #include <rex/ppc/context.h>
+#include <rex/memory/utils.h>
 #include <rex/thread.h>
 #include <rex/platform.h>
 #include <rex/platform/dynlib.h>
@@ -122,7 +124,16 @@ void SetAndroidSurfaceAttached(bool attached);
 void RequestAndroidSurfaceDetachSync();
 void RequestAndroidSurfaceReattach();
 void ProcessPendingAndroidSurfaceTransitions();
+bool IsXenosHostRenderingDisabled() noexcept;
+void NotifyNativeFramePresented() noexcept;
 }  // namespace dantes
+#if defined(DANTESINFERNO_NATIVE_RENDERER)
+namespace renderer {
+void SuspendSurface();
+void ResumeSurface();
+void SavePsoCacheAsync();
+}  // namespace renderer
+#endif
 
 namespace {
 
@@ -739,6 +750,477 @@ static Open2Fn g_real_open_2 = nullptr;
 static CloseFn g_real_close = nullptr;
 static PreadChkFn g_real_pread_chk = nullptr;
 static PwriteChkFn g_real_pwrite_chk = nullptr;
+
+// Android v1.0.29 SDK fixes:
+// 1. Bionic fopen("a+b") starts at EOF (unlike glibc/MSVC) -> rewind() in rex::filesystem::OpenFile
+//    so ReXGlue's Xenos shader & pipeline storage actually loads on subsequent sessions.
+// 2. Async-signal-safe lock-free page protection shadow for rex::memory::Protect/QueryProtect
+//    so GPU write-watch faults never open/parse /proc/self/maps (~2,000+ VMAs on Android 15).
+// 3. Dedicated 2nd Vulkan present queue (queue[1]) created inside VulkanDevice::CreateIfSupported
+//    so vkQueuePresentKHR blocking in Android BufferQueue never holds queues[0]->mutex and never
+//    serializes GPU Commands's vkQueueSubmit.
+using RexOpenFileFn = FILE* (*)(const std::filesystem::path&, const std::string_view);
+using RexAllocFixedFn = void* (*)(void*, size_t, rex::memory::AllocationType, rex::memory::PageAccess);
+using RexDeallocFixedFn = bool (*)(void*, size_t, rex::memory::DeallocationType);
+using RexProtectFn = bool (*)(void*, size_t, rex::memory::PageAccess, rex::memory::PageAccess*);
+using RexQueryProtectFn = bool (*)(void*, size_t&, rex::memory::PageAccess&);
+using RexMapFileViewFn = void* (*)(rex::memory::FileMappingHandle, void*, size_t, rex::memory::PageAccess, size_t);
+using RexUnmapFileViewFn = bool (*)(rex::memory::FileMappingHandle, void*, size_t);
+using VulkanDeviceCreateIfSupportedFn = std::unique_ptr<rex::ui::vulkan::VulkanDevice>(*)(
+    const rex::ui::vulkan::VulkanInstance*, VkPhysicalDevice, bool, bool);
+
+static RexOpenFileFn g_real_rex_open_file = nullptr;
+static RexAllocFixedFn g_real_rex_alloc_fixed = nullptr;
+static RexDeallocFixedFn g_real_rex_dealloc_fixed = nullptr;
+static RexProtectFn g_real_rex_protect = nullptr;
+static RexQueryProtectFn g_real_rex_query_protect = nullptr;
+static RexMapFileViewFn g_real_rex_map_file_view = nullptr;
+static RexUnmapFileViewFn g_real_rex_unmap_file_view = nullptr;
+static VulkanDeviceCreateIfSupportedFn g_real_vk_device_create_if_supported = nullptr;
+
+// Dedicated 2nd Vulkan queue state for non-blocking Android BufferQueue presentation.
+static_assert(sizeof(rex::ui::vulkan::VulkanDevice::QueueFamily) == 0x20,
+              "VulkanDevice::QueueFamily ABI mismatch with librexruntimerd.so");
+static_assert(offsetof(rex::ui::vulkan::VulkanDevice::Queue, queue) == 0x28,
+              "VulkanDevice::Queue ABI mismatch with librexruntimerd.so");
+static std::mutex g_vk_create_dev_mutex;
+static const rex::ui::vulkan::VulkanInstance* g_vk_creating_inst = nullptr;
+static PFN_vkCreateDevice g_real_inst_create_device = nullptr;
+static VkDevice g_vk_present_queue_2_device = VK_NULL_HANDLE;
+static uint32_t g_vk_present_queue_2_family = UINT32_MAX;
+static VkQueue g_vk_present_queue_2 = VK_NULL_HANDLE;
+static VkQueue g_vk_gfx_queue_0 = VK_NULL_HANDLE;
+static std::recursive_mutex* g_vk_gfx_queue_0_mutex = nullptr;
+static std::mutex g_vk_present_queue_2_mutex;
+static std::atomic<uint64_t> g_vk_present_queue_2_presents{0};
+static std::atomic<uint64_t> g_vk_present_queue_0_presents{0};
+static std::atomic<uint64_t> g_vk_openfile_rewinds{0};
+static std::atomic<uint64_t> g_vk_cmdpool_transient_stripped{0};
+static std::atomic<uint64_t> g_shadow_hits{0};
+static std::atomic<uint64_t> g_shadow_misses{0};
+static std::atomic<VkPipelineStageFlags> g_vk_extra_shader_stages{0};
+
+// Async-signal-safe lock-free page protection shadow for large guest memory arenas (>= 16 MiB).
+// Read/written inside SIGSEGV write-watch handlers with zero locks and zero heap allocations.
+// Memory::Initialize() maps 9 guest views (view[2]=16 MiB, view[5..8]=four 512 MiB physical/GPU
+// views; total ~1.12 MiB shadow). Use 64 slots so probing retries never starve physical views.
+static constexpr uint8_t kShadowUnknown = 0xFFu;
+static constexpr uint32_t kMaxShadowArenas = 64u;
+static constexpr size_t kMinShadowArenaBytes = 16u * 1024u * 1024u;
+struct ShadowArena {
+  std::atomic<uintptr_t> begin{0};
+  std::atomic<uintptr_t> end{0};
+  std::atomic<bool> active{false};
+  size_t page_size = 4096;
+  std::atomic<uint8_t>* pages = nullptr;
+};
+static ShadowArena g_shadow_arenas[kMaxShadowArenas]{};
+static std::atomic<uint32_t> g_shadow_arena_count{0};
+static std::atomic<uint32_t> g_shadow_miss_logs{0};
+static std::mutex g_shadow_register_mutex;
+
+static inline bool ShadowClipArena(const ShadowArena& a,
+                                   uintptr_t base,
+                                   size_t length,
+                                   size_t& first,
+                                   size_t& last) noexcept {
+  if (!a.active.load(std::memory_order_acquire) || !a.pages || length == 0 ||
+      base > UINTPTR_MAX - length) {
+    return false;
+  }
+  const uintptr_t ab = a.begin.load(std::memory_order_relaxed);
+  const uintptr_t ae = a.end.load(std::memory_order_relaxed);
+  uintptr_t b = base;
+  uintptr_t e = base + length;
+  if (e <= ab || b >= ae) return false;
+  if (b < ab) b = ab;
+  if (e > ae) e = ae;
+  first = (b - ab) / a.page_size;
+  last = (e - ab + a.page_size - 1u) / a.page_size;
+  const size_t max_pages = (ae - ab) / a.page_size;
+  if (last > max_pages) last = max_pages;
+  return first < last;
+}
+
+static inline void ShadowSet(void* base, size_t length, uint8_t value) noexcept {
+  const uint32_t count = g_shadow_arena_count.load(std::memory_order_acquire);
+  const uintptr_t addr = reinterpret_cast<uintptr_t>(base);
+  for (uint32_t idx = 0; idx < count; ++idx) {
+    const ShadowArena& a = g_shadow_arenas[idx];
+    size_t first = 0, last = 0;
+    if (!ShadowClipArena(a, addr, length, first, last)) continue;
+    for (size_t i = first; i < last; ++i) {
+      a.pages[i].store(value, std::memory_order_relaxed);
+    }
+  }
+}
+
+static inline void ShadowFillUnknown(void* base, size_t length, uint8_t value) noexcept {
+  const uint32_t count = g_shadow_arena_count.load(std::memory_order_acquire);
+  const uintptr_t addr = reinterpret_cast<uintptr_t>(base);
+  for (uint32_t idx = 0; idx < count; ++idx) {
+    const ShadowArena& a = g_shadow_arenas[idx];
+    size_t first = 0, last = 0;
+    if (!ShadowClipArena(a, addr, length, first, last)) continue;
+    for (size_t i = first; i < last; ++i) {
+      uint8_t expected = kShadowUnknown;
+      a.pages[i].compare_exchange_strong(expected, value, std::memory_order_relaxed);
+    }
+  }
+}
+
+static inline bool ShadowGet(void* address, rex::memory::PageAccess& access, size_t* run) noexcept {
+  const uint32_t count = g_shadow_arena_count.load(std::memory_order_acquire);
+  const uintptr_t addr = reinterpret_cast<uintptr_t>(address);
+  for (uint32_t idx = 0; idx < count; ++idx) {
+    const ShadowArena& a = g_shadow_arenas[idx];
+    if (!a.active.load(std::memory_order_acquire) || !a.pages) continue;
+    const uintptr_t ab = a.begin.load(std::memory_order_relaxed);
+    const uintptr_t ae = a.end.load(std::memory_order_relaxed);
+    if (addr < ab || addr >= ae) continue;
+    const size_t i = (addr - ab) / a.page_size;
+    const uint8_t v = a.pages[i].load(std::memory_order_relaxed);
+    if (v == kShadowUnknown) return false;
+    access = static_cast<rex::memory::PageAccess>(v);
+    if (run) {
+      const size_t total_pages = (ae - ab) / a.page_size;
+      size_t j = i + 1u;
+      const size_t cap = std::min(total_pages, i + 256u);
+      while (j < cap && a.pages[j].load(std::memory_order_relaxed) == v) ++j;
+      *run = ab + j * a.page_size - addr;
+    }
+    return true;
+  }
+  return false;
+}
+
+static inline void ShadowDeactivate(void* base, size_t length) noexcept {
+  if (!base || length < kMinShadowArenaBytes) return;
+  const uintptr_t b = reinterpret_cast<uintptr_t>(base);
+  if (b > UINTPTR_MAX - length) return;
+  const uintptr_t e = b + length;
+  const uint32_t count = g_shadow_arena_count.load(std::memory_order_acquire);
+  for (uint32_t idx = 0; idx < count; ++idx) {
+    ShadowArena& a = g_shadow_arenas[idx];
+    const uintptr_t ab = a.begin.load(std::memory_order_relaxed);
+    const uintptr_t ae = a.end.load(std::memory_order_relaxed);
+    if (a.active.load(std::memory_order_relaxed) && b <= ab && e >= ae) {
+      a.active.store(false, std::memory_order_release);
+    }
+  }
+}
+
+static void MaybeRegisterShadowArena(void* base, size_t length, uint8_t init_value) {
+  if (!base || length < kMinShadowArenaBytes) return;
+  const uintptr_t b = reinterpret_cast<uintptr_t>(base);
+  if (b > UINTPTR_MAX - length) return;
+  const uintptr_t e = b + length;
+  std::lock_guard<std::mutex> lk(g_shadow_register_mutex);
+  const size_t pg = static_cast<size_t>(sysconf(_SC_PAGESIZE));
+  if (pg == 0 || (pg & (pg - 1u)) != 0) return;
+  const uintptr_t aligned_b = b & ~(pg - 1u);
+  const uintptr_t aligned_e = (e + pg - 1u) & ~(pg - 1u);
+  const size_t num_pages = (aligned_e - aligned_b) / pg;
+  if (num_pages == 0 || num_pages > (2u * 1024u * 1024u)) return;  // Cap at 8 GiB / 2 MiB shadow
+  const uint32_t cur = g_shadow_arena_count.load(std::memory_order_relaxed);
+  for (uint32_t idx = 0; idx < cur; ++idx) {
+    ShadowArena& a = g_shadow_arenas[idx];
+    const uintptr_t ab = a.begin.load(std::memory_order_relaxed);
+    const uintptr_t ae = a.end.load(std::memory_order_relaxed);
+    if (a.pages && aligned_b >= ab && aligned_e <= ae) {
+      if (a.active.load(std::memory_order_relaxed)) {
+        ShadowSet(base, length, init_value);
+        return;
+      }
+      if (aligned_b == ab && aligned_e == ae) {
+        for (size_t i = 0; i < num_pages; ++i) {
+          a.pages[i].store(init_value, std::memory_order_relaxed);
+        }
+        a.active.store(true, std::memory_order_release);
+        __android_log_print(ANDROID_LOG_INFO, "DantesMemShadow",
+                            "Reactivated protection shadow #%u: [%p..%p) (%zu pages, init=%u)",
+                            idx, reinterpret_cast<void*>(aligned_b),
+                            reinterpret_cast<void*>(aligned_e), num_pages,
+                            static_cast<unsigned>(init_value));
+        return;
+      }
+    }
+  }
+  if (cur >= kMaxShadowArenas) {
+    __android_log_print(ANDROID_LOG_WARN, "DantesMemShadow",
+                        "Shadow arena table FULL (%u); dropped [%p..%p)",
+                        cur, reinterpret_cast<void*>(aligned_b),
+                        reinterpret_cast<void*>(aligned_e));
+    return;
+  }
+  auto* table = new (std::nothrow) std::atomic<uint8_t>[num_pages];
+  if (!table) return;
+  for (size_t i = 0; i < num_pages; ++i) {
+    table[i].store(init_value, std::memory_order_relaxed);
+  }
+  g_shadow_arenas[cur].begin.store(aligned_b, std::memory_order_relaxed);
+  g_shadow_arenas[cur].end.store(aligned_e, std::memory_order_relaxed);
+  g_shadow_arenas[cur].page_size = pg;
+  g_shadow_arenas[cur].pages = table;
+  g_shadow_arenas[cur].active.store(true, std::memory_order_release);
+  g_shadow_arena_count.store(cur + 1u, std::memory_order_release);
+  __android_log_print(ANDROID_LOG_INFO, "DantesMemShadow",
+                      "Registered lock-free protection shadow #%u: [%p..%p) (%zu pages, init=%u)",
+                      cur, reinterpret_cast<void*>(aligned_b), reinterpret_cast<void*>(aligned_e),
+                      num_pages, static_cast<unsigned>(init_value));
+}
+
+static FILE* HookedRexOpenFile(const std::filesystem::path& path, const std::string_view mode) {
+  FILE* f = g_real_rex_open_file ? g_real_rex_open_file(path, mode) : nullptr;
+  if (f && mode.find('a') != std::string_view::npos) {
+    // Bionic starts "a+" streams at EOF instead of offset 0 like glibc/MSVC.
+    // Rewind so VulkanPipelineCache reads existing Xenos shader/pipeline storage headers.
+    ::rewind(f);
+    const uint64_t n = g_vk_openfile_rewinds.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (n <= 8) {
+      __android_log_print(ANDROID_LOG_INFO, "DantesVkCache",
+                          "Rewound Bionic 'a+' OpenFile #%llu: %s (mode=%.*s)",
+                          static_cast<unsigned long long>(n), path.c_str(),
+                          static_cast<int>(mode.size()), mode.data());
+    }
+  }
+  return f;
+}
+
+static void* HookedRexAllocFixed(void* base_address,
+                                 size_t length,
+                                 rex::memory::AllocationType allocation_type,
+                                 rex::memory::PageAccess access) {
+  void* res = g_real_rex_alloc_fixed
+                  ? g_real_rex_alloc_fixed(base_address, length, allocation_type, access)
+                  : nullptr;
+  if (res) {
+    const uint8_t val = (allocation_type == rex::memory::AllocationType::kReserve)
+                            ? static_cast<uint8_t>(rex::memory::PageAccess::kNoAccess)
+                            : static_cast<uint8_t>(access);
+    if (length >= kMinShadowArenaBytes) {
+      MaybeRegisterShadowArena(res, length, val);
+    } else {
+      ShadowSet(res, length, val);
+    }
+  }
+  return res;
+}
+
+static bool HookedRexDeallocFixed(void* base_address,
+                                  size_t length,
+                                  rex::memory::DeallocationType deallocation_type) {
+  if (deallocation_type == rex::memory::DeallocationType::kRelease) {
+    ShadowSet(base_address, length, kShadowUnknown);
+    ShadowDeactivate(base_address, length);
+  }
+  const bool ok = g_real_rex_dealloc_fixed
+                      ? g_real_rex_dealloc_fixed(base_address, length, deallocation_type)
+                      : false;
+  if (ok && deallocation_type == rex::memory::DeallocationType::kDecommit) {
+    ShadowSet(base_address, length, static_cast<uint8_t>(rex::memory::PageAccess::kNoAccess));
+  }
+  return ok;
+}
+
+static bool HookedRexProtect(void* base_address,
+                             size_t length,
+                             rex::memory::PageAccess access,
+                             rex::memory::PageAccess* out_old_access) {
+  if (!g_real_rex_protect) return false;
+  if (out_old_access) {
+    rex::memory::PageAccess old_acc = rex::memory::PageAccess::kNoAccess;
+    if (ShadowGet(base_address, old_acc, nullptr)) {
+      *out_old_access = old_acc;
+      out_old_access = nullptr;  // Bypass /proc/self/maps scan in librexruntimerd.so!
+      g_shadow_hits.fetch_add(1, std::memory_order_relaxed);
+    } else {
+      g_shadow_misses.fetch_add(1, std::memory_order_relaxed);
+      const uint32_t m = g_shadow_miss_logs.fetch_add(1, std::memory_order_relaxed);
+      if (m < 4u) {
+        __android_log_print(ANDROID_LOG_INFO, "DantesMemShadow",
+                            "Protect miss #%u: addr=%p len=%zu arenas=%u",
+                            m, base_address, length,
+                            g_shadow_arena_count.load(std::memory_order_relaxed));
+      }
+    }
+  }
+  const bool ok = g_real_rex_protect(base_address, length, access, out_old_access);
+  ShadowSet(base_address, length, ok ? static_cast<uint8_t>(access) : kShadowUnknown);
+  return ok;
+}
+
+static bool HookedRexQueryProtect(void* base_address,
+                                  size_t& length,
+                                  rex::memory::PageAccess& access_out) {
+  size_t run = 0;
+  if (ShadowGet(base_address, access_out, &run)) {
+    length = run;
+    g_shadow_hits.fetch_add(1, std::memory_order_relaxed);
+    return true;
+  }
+  g_shadow_misses.fetch_add(1, std::memory_order_relaxed);
+  const uint32_t m = g_shadow_miss_logs.fetch_add(1, std::memory_order_relaxed);
+  if (m < 4u) {
+    __android_log_print(ANDROID_LOG_INFO, "DantesMemShadow",
+                        "QueryProtect miss #%u: addr=%p arenas=%u",
+                        m, base_address,
+                        g_shadow_arena_count.load(std::memory_order_relaxed));
+  }
+  if (!g_real_rex_query_protect) return false;
+  const bool ok = g_real_rex_query_protect(base_address, length, access_out);
+  if (ok && length > 0) {
+    ShadowFillUnknown(base_address, length, static_cast<uint8_t>(access_out));
+  }
+  return ok;
+}
+
+static void* HookedRexMapFileView(rex::memory::FileMappingHandle handle,
+                                  void* base_address,
+                                  size_t length,
+                                  rex::memory::PageAccess access,
+                                  size_t file_offset) {
+  void* res = g_real_rex_map_file_view
+                  ? g_real_rex_map_file_view(handle, base_address, length, access, file_offset)
+                  : nullptr;
+  if (res) {
+    const uint8_t val = static_cast<uint8_t>(access);
+    if (length >= kMinShadowArenaBytes) {
+      MaybeRegisterShadowArena(res, length, val);
+    } else {
+      ShadowSet(res, length, val);
+    }
+  }
+  return res;
+}
+
+static bool HookedRexUnmapFileView(rex::memory::FileMappingHandle handle,
+                                   void* base_address,
+                                   size_t length) {
+  ShadowSet(base_address, length, kShadowUnknown);
+  ShadowDeactivate(base_address, length);
+  return g_real_rex_unmap_file_view ? g_real_rex_unmap_file_view(handle, base_address, length)
+                                    : false;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL HookedVkCreateDeviceForSecondQueue(
+    VkPhysicalDevice physicalDevice,
+    const VkDeviceCreateInfo* pCreateInfo,
+    const VkAllocationCallbacks* pAllocator,
+    VkDevice* pDevice) {
+  if (!g_real_inst_create_device) return VK_ERROR_INITIALIZATION_FAILED;
+  const auto* inst = g_vk_creating_inst;
+  if (inst && pCreateInfo && pCreateInfo->queueCreateInfoCount > 0 &&
+      pCreateInfo->pQueueCreateInfos && pDevice) {
+    const auto& ifn = inst->functions();
+    if (ifn.vkGetPhysicalDeviceQueueFamilyProperties) {
+      uint32_t fam_count = 0;
+      ifn.vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice, &fam_count, nullptr);
+      if (fam_count > 0 && fam_count <= 32u) {
+        std::vector<VkQueueFamilyProperties> fam_props(fam_count);
+        ifn.vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice, &fam_count, fam_props.data());
+        std::vector<VkDeviceQueueCreateInfo> qcis(
+            pCreateInfo->pQueueCreateInfos,
+            pCreateInfo->pQueueCreateInfos + pCreateInfo->queueCreateInfoCount);
+        static const float kTwoQueuePriorities[2] = {1.0f, 1.0f};
+        uint32_t patched_fam = UINT32_MAX;
+        for (auto& qci : qcis) {
+          if (qci.queueFamilyIndex < fam_count &&
+              (fam_props[qci.queueFamilyIndex].queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0 &&
+              qci.queueCount == 1u &&
+              fam_props[qci.queueFamilyIndex].queueCount >= 2u) {
+            qci.queueCount = 2u;
+            qci.pQueuePriorities = kTwoQueuePriorities;
+            patched_fam = qci.queueFamilyIndex;
+            break;
+          }
+        }
+        if (patched_fam != UINT32_MAX) {
+          VkDeviceCreateInfo patched_ci = *pCreateInfo;
+          patched_ci.pQueueCreateInfos = qcis.data();
+          VkResult res = g_real_inst_create_device(physicalDevice, &patched_ci, pAllocator, pDevice);
+          if (res == VK_SUCCESS && *pDevice != VK_NULL_HANDLE) {
+            PFN_vkGetDeviceQueue pfn_get_q = nullptr;
+            if (ifn.vkGetDeviceProcAddr) {
+              pfn_get_q = reinterpret_cast<PFN_vkGetDeviceQueue>(
+                  ifn.vkGetDeviceProcAddr(*pDevice, "vkGetDeviceQueue"));
+            }
+            if (!pfn_get_q && ifn.vkGetInstanceProcAddr && inst->instance() != VK_NULL_HANDLE) {
+              pfn_get_q = reinterpret_cast<PFN_vkGetDeviceQueue>(
+                  ifn.vkGetInstanceProcAddr(inst->instance(), "vkGetDeviceQueue"));
+            }
+            if (pfn_get_q) {
+              VkQueue q0 = VK_NULL_HANDLE;
+              VkQueue q1 = VK_NULL_HANDLE;
+              pfn_get_q(*pDevice, patched_fam, 0u, &q0);
+              pfn_get_q(*pDevice, patched_fam, 1u, &q1);
+              if (q1 != VK_NULL_HANDLE && q1 != q0) {
+                g_vk_present_queue_2_device = *pDevice;
+                g_vk_present_queue_2_family = patched_fam;
+                g_vk_present_queue_2 = q1;
+                __android_log_print(ANDROID_LOG_INFO, "DantesVkQueue",
+                                    "Allocated dedicated 2nd Vulkan present queue[1]=%p (q0=%p) on family=%u (hw queueCount=%u)",
+                                    reinterpret_cast<void*>(q1), reinterpret_cast<void*>(q0),
+                                    patched_fam, fam_props[patched_fam].queueCount);
+              } else if (q1 != VK_NULL_HANDLE && q1 == q0) {
+                __android_log_print(ANDROID_LOG_WARN, "DantesVkQueue",
+                                    "Driver aliased queue[1]==queue[0] (%p) on family=%u; staying on single-queue safe path",
+                                    reinterpret_cast<void*>(q1), patched_fam);
+              }
+            }
+            return res;
+          }
+          __android_log_print(ANDROID_LOG_WARN, "DantesVkQueue",
+                              "2-queue vkCreateDevice returned %d; falling back to 1-queue device",
+                              static_cast<int>(res));
+        }
+      }
+    }
+  }
+  return g_real_inst_create_device(physicalDevice, pCreateInfo, pAllocator, pDevice);
+}
+
+static std::unique_ptr<rex::ui::vulkan::VulkanDevice> HookedVulkanDeviceCreateIfSupported(
+    const rex::ui::vulkan::VulkanInstance* vulkan_instance,
+    VkPhysicalDevice physical_device,
+    bool with_gpu_emulation,
+    bool with_swapchain) {
+  if (!g_real_vk_device_create_if_supported) return nullptr;
+  std::lock_guard<std::mutex> lk(g_vk_create_dev_mutex);
+  g_vk_present_queue_2_device = VK_NULL_HANDLE;
+  g_vk_present_queue_2_family = UINT32_MAX;
+  g_vk_present_queue_2 = VK_NULL_HANDLE;
+  g_vk_gfx_queue_0 = VK_NULL_HANDLE;
+  g_vk_gfx_queue_0_mutex = nullptr;
+
+  bool hooked = false;
+  auto* mut_inst = const_cast<rex::ui::vulkan::VulkanInstance*>(vulkan_instance);
+  if (mut_inst && with_swapchain) {
+    auto& ifn = const_cast<rex::ui::vulkan::VulkanInstance::Functions&>(mut_inst->functions());
+    if (ifn.vkCreateDevice && ifn.vkCreateDevice != &HookedVkCreateDeviceForSecondQueue) {
+      g_vk_creating_inst = vulkan_instance;
+      g_real_inst_create_device = ifn.vkCreateDevice;
+      ifn.vkCreateDevice = &HookedVkCreateDeviceForSecondQueue;
+      hooked = true;
+    }
+  }
+  auto dev = g_real_vk_device_create_if_supported(vulkan_instance, physical_device,
+                                                 with_gpu_emulation, with_swapchain);
+  if (hooked) {
+    auto& ifn = const_cast<rex::ui::vulkan::VulkanInstance::Functions&>(mut_inst->functions());
+    if (ifn.vkCreateDevice == &HookedVkCreateDeviceForSecondQueue) {
+      ifn.vkCreateDevice = g_real_inst_create_device;
+    }
+    g_vk_creating_inst = nullptr;
+    g_real_inst_create_device = nullptr;
+  }
+  if (!dev || dev->device() != g_vk_present_queue_2_device) {
+    g_vk_present_queue_2_device = VK_NULL_HANDLE;
+    g_vk_present_queue_2_family = UINT32_MAX;
+    g_vk_present_queue_2 = VK_NULL_HANDLE;
+  }
+  return dev;
+}
 // One waiter per slot. Publishing parked before the final sequence check
 // covers a signal racing with registration. FUTEX_WAIT atomically checks
 // again before parking. Always re-evaluate the real predicate on return.
@@ -800,13 +1282,18 @@ static inline void NotifyGpuProgressFutex() noexcept {
   }
 }
 
-static inline void WaitGpuProgressFutex(uint32_t seen, int64_t timeout_ns) noexcept {
+static inline void WaitGpuProgressFutex(uint32_t seen, int64_t timeout_ns, uint64_t* prof_ns = nullptr) noexcept {
   g_gpu_fence_waiters.fetch_add(1u, std::memory_order_seq_cst);
   const uint32_t cur = g_gpu_progress_futex.load(std::memory_order_seq_cst);
   if (cur == seen) {
+    const int64_t t0 = prof_ns ? ProfNowNs() : 0;
     struct timespec req{0, static_cast<long>(timeout_ns)};
     syscall(SYS_futex, reinterpret_cast<uint32_t*>(&g_gpu_progress_futex),
             FUTEX_WAIT_PRIVATE, cur, &req, nullptr, 0);
+    if (prof_ns) {
+      const int64_t dt = ProfNowNs() - t0;
+      if (dt > 0) *prof_ns = static_cast<uint64_t>(dt);
+    }
   }
   g_gpu_fence_waiters.fetch_sub(1u, std::memory_order_relaxed);
 }
@@ -1185,7 +1672,7 @@ static void HookedGpuMaybeYield() {
     return;
   }
 
-  struct timespec req{0, 350000L};  // 350 us deep backoff
+  struct timespec req{0, 200000L};  // 200 us cap (matches PR #151; avoids VBlank overshoot)
   nanosleep(&req, nullptr);
 }
 
@@ -1352,29 +1839,18 @@ static void HookedGpuSleep(int64_t microseconds) {
             g_real_gpu_sleep(700);
             return;
           }
-          g_real_gpu_sleep(250);
+          g_real_gpu_sleep(150);
           return;
         }
       }
     } else if (t_gpu_thread_role == 2) {
       // ExecutePacketType3_WAIT_REG_MEM sleeps 1000us (~1.07ms actual). Wait on lock-free
-      // g_gpu_vblank_futex so VBlank interrupts wake GPU Commands in ~5us, using 150us/450us
-      // slices so intra-frame guest CPU memory writes also resume without 1ms timer stalls.
-      static thread_local int64_t t_last_wait_ns = 0;
-      static thread_local uint32_t t_wait_polls = 0;
-      struct timespec ts{};
-      clock_gettime(CLOCK_MONOTONIC, &ts);
-      const int64_t now_ns = static_cast<int64_t>(ts.tv_sec) * 1000000000LL + ts.tv_nsec;
-      if (t_last_wait_ns != 0 && (now_ns - t_last_wait_ns) < 2500000LL) {
-        if (t_wait_polls < 1000u) ++t_wait_polls;
-      } else {
-        t_wait_polls = 1u;
-      }
-      t_last_wait_ns = now_ns;
-      const int64_t wait_ns = (t_wait_polls <= 3u) ? 250000LL : 750000LL;
+      // g_gpu_vblank_futex so VBlank interrupts wake GPU Commands in ~5us, capped at 200us
+      // (matching upstream PR #151) so Android timer slack never pushes intra-frame waits
+      // across a VBlank boundary (33.3 -> 50ms cliff).
       const uint32_t seen_vb = g_gpu_vblank_futex.load(std::memory_order_acquire);
       const int64_t t0 = ProfNowNs();
-      WaitGpuVblankFutex(seen_vb, wait_ns);
+      WaitGpuVblankFutex(seen_vb, 200000LL);
       const int64_t dt = ProfNowNs() - t0;
       if (dt > 0) g_prof_wrm_ns.fetch_add(static_cast<uint64_t>(dt), std::memory_order_relaxed);
       return;
@@ -2567,6 +3043,14 @@ struct LibraryGotSlots {
   void** got_close = nullptr;
   void** got_pread_chk = nullptr;
   void** got_pwrite_chk = nullptr;
+  void** got_rex_open_file = nullptr;
+  void** got_rex_alloc_fixed = nullptr;
+  void** got_rex_dealloc_fixed = nullptr;
+  void** got_rex_protect = nullptr;
+  void** got_rex_query_protect = nullptr;
+  void** got_rex_map_file_view = nullptr;
+  void** got_rex_unmap_file_view = nullptr;
+  void** got_vk_device_create_if_supported = nullptr;
 };
 
 static void ScanLibraryGot(const struct dl_phdr_info* info, LibraryGotSlots& out_slots) {
@@ -2714,12 +3198,93 @@ static void ScanLibraryGot(const struct dl_phdr_info* info, LibraryGotSlots& out
         out_slots.got_pread_chk = slot;
       } else if (strcmp(sym_name, "__pwrite_chk") == 0 && !out_slots.got_pwrite_chk) {
         out_slots.got_pwrite_chk = slot;
+      } else if (strcmp(sym_name,
+                        "_ZN3rex10filesystem8OpenFileERKNSt6__ndk14__fs10filesystem4pathENS1_17basic_string_viewIcNS1_11char_traitsIcEEEE") == 0 &&
+                 !out_slots.got_rex_open_file) {
+        out_slots.got_rex_open_file = slot;
+      } else if (strcmp(sym_name,
+                        "_ZN3rex6memory10AllocFixedEPvmNS0_14AllocationTypeENS0_10PageAccessE") == 0 &&
+                 !out_slots.got_rex_alloc_fixed) {
+        out_slots.got_rex_alloc_fixed = slot;
+      } else if (strcmp(sym_name,
+                        "_ZN3rex6memory12DeallocFixedEPvmNS0_16DeallocationTypeE") == 0 &&
+                 !out_slots.got_rex_dealloc_fixed) {
+        out_slots.got_rex_dealloc_fixed = slot;
+      } else if (strcmp(sym_name,
+                        "_ZN3rex6memory7ProtectEPvmNS0_10PageAccessEPS2_") == 0 &&
+                 !out_slots.got_rex_protect) {
+        out_slots.got_rex_protect = slot;
+      } else if (strcmp(sym_name,
+                        "_ZN3rex6memory12QueryProtectEPvRmRNS0_10PageAccessE") == 0 &&
+                 !out_slots.got_rex_query_protect) {
+        out_slots.got_rex_query_protect = slot;
+      } else if (strcmp(sym_name,
+                        "_ZN3rex6memory11MapFileViewElPvmNS0_10PageAccessEm") == 0 &&
+                 !out_slots.got_rex_map_file_view) {
+        out_slots.got_rex_map_file_view = slot;
+      } else if (strcmp(sym_name,
+                        "_ZN3rex6memory13UnmapFileViewElPvm") == 0 &&
+                 !out_slots.got_rex_unmap_file_view) {
+        out_slots.got_rex_unmap_file_view = slot;
+      } else if (strcmp(sym_name,
+                        "_ZN3rex2ui6vulkan12VulkanDevice17CreateIfSupportedEPKNS1_14VulkanInstanceEP18VkPhysicalDevice_Tbb") == 0 &&
+                 !out_slots.got_vk_device_create_if_supported) {
+        out_slots.got_vk_device_create_if_supported = slot;
       }
     }
   };
 
   scan_relas(jmprel, pltrelsz);
   scan_relas(rela, relasz);
+}
+
+// Runtime-gated bypass of Xenos host Vulkan rendering when renderer=dante (DiligentCore) is active.
+// Allows Xenos CommandProcessor to keep processing fences, interrupts, register writes, and sync
+// while skipping 100% of Xenos Vulkan draws, resolves, shader loads, queue submits, and swaps.
+static std::atomic<bool> g_xenos_host_rendering_disabled{false};
+
+using XenosIssueSwapFn = void (*)(void*, uint32_t, uint32_t, uint32_t);
+using XenosOnPrimaryBufferEndFn = void (*)(void*);
+using XenosLoadShaderFn = void* (*)(void*, uint32_t, uint32_t, const uint32_t*, uint32_t);
+using XenosIssueDrawFn = bool (*)(void*, uint32_t, uint32_t, void*, bool);
+using XenosIssueCopyFn = bool (*)(void*);
+
+static XenosIssueSwapFn g_real_xenos_issue_swap = nullptr;
+static XenosOnPrimaryBufferEndFn g_real_xenos_on_primary_buffer_end = nullptr;
+static XenosLoadShaderFn g_real_xenos_load_shader = nullptr;
+static XenosIssueDrawFn g_real_xenos_issue_draw = nullptr;
+static XenosIssueCopyFn g_real_xenos_issue_copy = nullptr;
+
+static void HookedXenosIssueSwap(void* self, uint32_t front_ptr, uint32_t front_w, uint32_t front_h) {
+  if (g_xenos_host_rendering_disabled.load(std::memory_order_relaxed)) return;
+  if (g_real_xenos_issue_swap) g_real_xenos_issue_swap(self, front_ptr, front_w, front_h);
+}
+
+static void HookedXenosOnPrimaryBufferEnd(void* self) {
+  if (g_xenos_host_rendering_disabled.load(std::memory_order_relaxed)) return;
+  if (g_real_xenos_on_primary_buffer_end) g_real_xenos_on_primary_buffer_end(self);
+}
+
+static void* HookedXenosLoadShader(void* self, uint32_t shader_type, uint32_t guest_addr,
+                                   const uint32_t* host_addr, uint32_t dword_count) {
+  if (g_xenos_host_rendering_disabled.load(std::memory_order_relaxed)) return nullptr;
+  return g_real_xenos_load_shader
+             ? g_real_xenos_load_shader(self, shader_type, guest_addr, host_addr, dword_count)
+             : nullptr;
+}
+
+static bool HookedXenosIssueDraw(void* self, uint32_t prim_type, uint32_t index_count,
+                                 void* index_buffer_info, bool major_mode_explicit) {
+  if (g_xenos_host_rendering_disabled.load(std::memory_order_relaxed)) return true;
+  return g_real_xenos_issue_draw
+             ? g_real_xenos_issue_draw(self, prim_type, index_count, index_buffer_info,
+                                       major_mode_explicit)
+             : false;
+}
+
+static bool HookedXenosIssueCopy(void* self) {
+  if (g_xenos_host_rendering_disabled.load(std::memory_order_relaxed)) return true;
+  return g_real_xenos_issue_copy ? g_real_xenos_issue_copy(self) : false;
 }
 
 static int DlIteratePatchGpuCallback(struct dl_phdr_info* info, size_t, void*) {
@@ -2757,11 +3322,50 @@ static int DlIteratePatchGpuCallback(struct dl_phdr_info* info, size_t, void*) {
   if (slots.got_rex_wait_multiple) {
     PatchGotSlot(slots.got_rex_wait_multiple, (void*)&HookedRexWaitMultiple, (void**)&g_real_rex_wait_multiple);
   }
+  if (!slots.got_rex_open_file) {
+    slots.got_rex_open_file = reinterpret_cast<void**>(info->dlpi_addr + 0x453930);
+  }
+  if (slots.got_rex_open_file) {
+    PatchGotSlot(slots.got_rex_open_file, (void*)&HookedRexOpenFile, (void**)&g_real_rex_open_file);
+  }
+
+  // Patch VulkanCommandProcessor vtable slots in librexgpu-xenosrd.so (only after verifying
+  // all 5 exact function pointers match this prebuilt binary).
+  bool vtable_patched = false;
+  if (strstr(info->dlpi_name, "librexgpu-xenosrd.so") != nullptr) {
+    const uintptr_t base = static_cast<uintptr_t>(info->dlpi_addr);
+    void** slot_swap = reinterpret_cast<void**>(base + 0x44a778);
+    void** slot_pbe = reinterpret_cast<void**>(base + 0x44a7d8);
+    void** slot_load = reinterpret_cast<void**>(base + 0x44a7e8);
+    void** slot_draw = reinterpret_cast<void**>(base + 0x44a7f0);
+    void** slot_copy = reinterpret_cast<void**>(base + 0x44a7f8);
+    const void* exp_swap = reinterpret_cast<const void*>(base + 0x2d03a8);
+    const void* exp_pbe = reinterpret_cast<const void*>(base + 0x2d4988);
+    const void* exp_load = reinterpret_cast<const void*>(base + 0x2d49ec);
+    const void* exp_draw = reinterpret_cast<const void*>(base + 0x2d49fc);
+    const void* exp_copy = reinterpret_cast<const void*>(base + 0x2d99e4);
+    if (*slot_swap == exp_swap && *slot_pbe == exp_pbe && *slot_load == exp_load &&
+        *slot_draw == exp_draw && *slot_copy == exp_copy) {
+      PatchGotSlot(slot_swap, (void*)&HookedXenosIssueSwap, (void**)&g_real_xenos_issue_swap);
+      PatchGotSlot(slot_pbe, (void*)&HookedXenosOnPrimaryBufferEnd,
+                   (void**)&g_real_xenos_on_primary_buffer_end);
+      PatchGotSlot(slot_load, (void*)&HookedXenosLoadShader, (void**)&g_real_xenos_load_shader);
+      PatchGotSlot(slot_draw, (void*)&HookedXenosIssueDraw, (void**)&g_real_xenos_issue_draw);
+      PatchGotSlot(slot_copy, (void*)&HookedXenosIssueCopy, (void**)&g_real_xenos_issue_copy);
+      vtable_patched = true;
+    } else {
+      __android_log_print(ANDROID_LOG_WARN, "DantesNative",
+                          "VulkanCommandProcessor vtable signature mismatch — skipping Xenos bypass "
+                          "(swap=%p/%p draw=%p/%p copy=%p/%p)",
+                          *slot_swap, exp_swap, *slot_draw, exp_draw, *slot_copy, exp_copy);
+    }
+  }
   __android_log_print(ANDROID_LOG_INFO, "BionicPthreadFix",
-                      "Patched %s GOT v11 (notify=%p/%p, wait=%p/%p, yield=%p, sleep=%p, irq=%p)",
+                      "Patched %s GOT v13 (notify=%p/%p, wait=%p/%p, yield=%p, sleep=%p, irq=%p, openf=%p, xenos_vtable=%d)",
                       info->dlpi_name, slots.got_cv_notify_all, slots.got_cv_notify_one,
                       slots.got_rex_wait, slots.got_rex_wait_multiple, slots.got_maybe_yield,
-                      slots.got_rex_sleep, slots.got_gpu_execute_interrupt);
+                      slots.got_rex_sleep, slots.got_gpu_execute_interrupt, slots.got_rex_open_file,
+                      vtable_patched ? 1 : 0);
   return 0;
 }
 
@@ -2802,6 +3406,16 @@ static int DlIteratePatchCallback(struct dl_phdr_info* info, size_t, void*) {
       if (!slots.got_open_2) slots.got_open_2 = reinterpret_cast<void**>(info->dlpi_addr + 0x85db60);
       if (!slots.got_pread_chk) slots.got_pread_chk = reinterpret_cast<void**>(info->dlpi_addr + 0x85dbb8);
       if (!slots.got_pwrite_chk) slots.got_pwrite_chk = reinterpret_cast<void**>(info->dlpi_addr + 0x85dbc0);
+      if (!slots.got_rex_open_file) slots.got_rex_open_file = reinterpret_cast<void**>(info->dlpi_addr + 0x85d500);
+      if (!slots.got_rex_alloc_fixed) slots.got_rex_alloc_fixed = reinterpret_cast<void**>(info->dlpi_addr + 0x85dc68);
+      if (!slots.got_rex_dealloc_fixed) slots.got_rex_dealloc_fixed = reinterpret_cast<void**>(info->dlpi_addr + 0x85dc80);
+      if (!slots.got_rex_protect) slots.got_rex_protect = reinterpret_cast<void**>(info->dlpi_addr + 0x85dc90);
+      if (!slots.got_rex_query_protect) slots.got_rex_query_protect = reinterpret_cast<void**>(info->dlpi_addr + 0x85dca8);
+      if (!slots.got_rex_map_file_view) slots.got_rex_map_file_view = reinterpret_cast<void**>(info->dlpi_addr + 0x85dcd0);
+      if (!slots.got_rex_unmap_file_view) slots.got_rex_unmap_file_view = reinterpret_cast<void**>(info->dlpi_addr + 0x85dce0);
+      if (!slots.got_vk_device_create_if_supported) {
+        slots.got_vk_device_create_if_supported = reinterpret_cast<void**>(info->dlpi_addr + 0x85ec60);
+      }
 
       if (!g_real_xma_context_enable) {
         g_real_xma_context_enable = reinterpret_cast<XmaContextEnableFn>(
@@ -2851,6 +3465,16 @@ static int DlIteratePatchCallback(struct dl_phdr_info* info, size_t, void*) {
       PatchGotSlot(slots.got_close, (void*)&HookedRuntimeClose, (void**)&g_real_close);
       PatchGotSlot(slots.got_pread_chk, (void*)&HookedRuntimePreadChk, (void**)&g_real_pread_chk);
       PatchGotSlot(slots.got_pwrite_chk, (void*)&HookedRuntimePwriteChk, (void**)&g_real_pwrite_chk);
+      PatchGotSlot(slots.got_rex_open_file, (void*)&HookedRexOpenFile, (void**)&g_real_rex_open_file);
+      PatchGotSlot(slots.got_rex_alloc_fixed, (void*)&HookedRexAllocFixed, (void**)&g_real_rex_alloc_fixed);
+      PatchGotSlot(slots.got_rex_dealloc_fixed, (void*)&HookedRexDeallocFixed, (void**)&g_real_rex_dealloc_fixed);
+      PatchGotSlot(slots.got_rex_protect, (void*)&HookedRexProtect, (void**)&g_real_rex_protect);
+      PatchGotSlot(slots.got_rex_query_protect, (void*)&HookedRexQueryProtect, (void**)&g_real_rex_query_protect);
+      PatchGotSlot(slots.got_rex_map_file_view, (void*)&HookedRexMapFileView, (void**)&g_real_rex_map_file_view);
+      PatchGotSlot(slots.got_rex_unmap_file_view, (void*)&HookedRexUnmapFileView, (void**)&g_real_rex_unmap_file_view);
+      PatchGotSlot(slots.got_vk_device_create_if_supported,
+                   (void*)&HookedVulkanDeviceCreateIfSupported,
+                   (void**)&g_real_vk_device_create_if_supported);
       if (slots.got_resolve_indirect) {
         PatchGotSlot(slots.got_resolve_indirect, (void*)&HookedResolveIndirectFunction,
                      (void**)&g_real_resolve_indirect);
@@ -2859,7 +3483,7 @@ static int DlIteratePatchCallback(struct dl_phdr_info* info, size_t, void*) {
         }
       }
       __android_log_print(ANDROID_LOG_INFO, "BionicPthreadFix",
-                          "Patched librexruntimerd.so GOT v12 (wait=%p, sleep=%p, yield=%p, qcb=%p, notify=%p/%p, sdl=%p/%p/%p/%p, pipe=%p, xma=%p[%p/%p], tq=%p/%p/%p, fuse=%p/%p/%p/%p)",
+                          "Patched librexruntimerd.so GOT v13 (wait=%p, sleep=%p, yield=%p, qcb=%p, notify=%p/%p, sdl=%p/%p/%p/%p, pipe=%p, xma=%p[%p/%p], tq=%p/%p/%p, fuse=%p/%p/%p/%p, openf=%p, mem=%p/%p, vkdev=%p)",
                           slots.got_wait_multiple, slots.got_alertable_sleep, slots.got_maybe_yield,
                           slots.got_queue_user_callback, slots.got_cv_notify_all, slots.got_cv_notify_one,
                           slots.got_sdl_open_audio_device_stream, slots.got_sdl_get_audio_device_format,
@@ -2869,7 +3493,9 @@ static int DlIteratePatchCallback(struct dl_phdr_info* info, size_t, void*) {
                           reinterpret_cast<void*>(g_real_xma_context_work),
                           slots.got_hardware_concurrency, slots.got_timer_queue_queue_timer,
                           slots.got_disruptor_wait_timed,
-                          slots.got_open_2, slots.got_close, slots.got_pread_chk, slots.got_pwrite_chk);
+                          slots.got_open_2, slots.got_close, slots.got_pread_chk, slots.got_pwrite_chk,
+                          slots.got_rex_open_file, slots.got_rex_protect, slots.got_rex_query_protect,
+                          slots.got_vk_device_create_if_supported);
     } else if (is_downpour) {
       if (slots.got_pthread_create) {
         PatchGotSlot(slots.got_pthread_create, (void*)&HookedPthreadCreate, (void**)&g_real_pthread_create);
@@ -2954,6 +3580,7 @@ static std::atomic<bool> g_present_tracking{false};
 // per frame caused by tiny mid-pass SharedMemory::UploadRanges vkCmdCopyBuffer calls).
 struct VkStageProfiler {
   PFN_vkCreateSwapchainKHR real_create_swapchain = nullptr;
+  PFN_vkCreateCommandPool real_create_cmd_pool = nullptr;
   PFN_vkWaitForFences real_wait_for_fences = nullptr;
   PFN_vkBeginCommandBuffer real_begin_cb = nullptr;
   PFN_vkEndCommandBuffer real_end_cb = nullptr;
@@ -2988,33 +3615,41 @@ struct VkStageProfiler {
   PFN_vkFlushMappedMemoryRanges real_flush_mapped = nullptr;
   PFN_vkAllocateMemory real_alloc_mem = nullptr;
   PFN_vkCreateImage real_create_image = nullptr;
-  PFN_vkCreateImageView real_create_imgview = nullptr;
-  PFN_vkDestroyImageView real_destroy_imgview = nullptr;
   PFN_vkCreateFramebuffer real_create_fb = nullptr;
-  PFN_vkDestroyFramebuffer real_destroy_fb = nullptr;
   PFN_vkCreateRenderPass real_create_rp = nullptr;
   PFN_vkDestroyRenderPass real_destroy_rp = nullptr;
-  PFN_vkAllocateDescriptorSets real_alloc_dsets = nullptr;
-  PFN_vkResetDescriptorPool real_reset_dpool = nullptr;
-  PFN_vkDestroyDescriptorPool real_destroy_dpool = nullptr;
 
-  std::atomic<uint64_t> submits{0};
+  // Group A: GPU Commands submission & command-buffer timing (isolated cache line).
+  alignas(64) std::atomic<uint64_t> submits{0};
   std::atomic<uint64_t> submit_cbs{0};
   std::atomic<uint64_t> submit_ns{0};
-  std::atomic<uint64_t> wait_calls{0};
+  std::atomic<uint64_t> submit_max_ns{0};
+  std::atomic<uint64_t> cb_rec_max_ns{0};
+  std::atomic<uint64_t> gpu_hw_ns{0};
+  std::atomic<uint64_t> gpu_hw_max_ns{0};
+  std::atomic<uint64_t> gpu_hw_cbs{0};
+
+  // Group B: Presentation / fence waits (separate thread from GPU Commands).
+  alignas(64) std::atomic<uint64_t> wait_calls{0};
   std::atomic<uint64_t> wait_ns{0};
   std::atomic<uint64_t> wait_max_ns{0};
-  std::atomic<uint64_t> acq_calls{0};
+
+  // Group C: SDLThread swapchain acquire & present counters (isolated cache line).
+  alignas(64) std::atomic<uint64_t> acq_calls{0};
   std::atomic<uint64_t> acq_ns{0};
   std::atomic<uint64_t> acq_max_ns{0};
   std::atomic<uint64_t> pres_calls{0};
   std::atomic<uint64_t> pres_ns{0};
   std::atomic<uint64_t> pres_max_ns{0};
-  std::atomic<uint64_t> gpu_hw_ns{0};
-  std::atomic<uint64_t> gpu_hw_max_ns{0};
-  std::atomic<uint64_t> gpu_hw_cbs{0};
 
-  std::atomic<uint64_t> raw_rp_count{0};
+  // Group D: Pipeline compile stall counters (rarely written, avoids sharing hot lines).
+  alignas(64) std::atomic<uint64_t> compile_calls{0};
+  std::atomic<uint64_t> compile_ns{0};
+  std::atomic<uint64_t> compile_max_ns{0};
+  std::atomic<uint64_t> compile_stalls{0};
+
+  // Group E: GPU Commands command recording & VkCmdBatcher telemetry (isolated cache line).
+  alignas(64) std::atomic<uint64_t> raw_rp_count{0};
   std::atomic<uint64_t> rp_count{0};
   std::atomic<uint64_t> rp_merged{0};
   std::atomic<uint64_t> rp_merged_tex{0};
@@ -3037,7 +3672,7 @@ struct VkStageProfiler {
   std::atomic<uint64_t> create_fbs{0};
   std::atomic<uint64_t> create_rps{0};
 
-  // Coalescer break-reason counters (why remaining RenderPasses were not merged).
+  // Coalescer break-reason & health counters.
   std::atomic<uint64_t> brk_fb{0};
   std::atomic<uint64_t> brk_clr{0};
   std::atomic<uint64_t> brk_img{0};
@@ -3047,6 +3682,11 @@ struct VkStageProfiler {
   std::atomic<uint64_t> brk_wbar{0};
   std::atomic<uint64_t> brk_end{0};
   std::atomic<uint64_t> brk_unmeta{0};
+  std::atomic<uint64_t> batcher_flushes{0};
+  std::atomic<uint64_t> batcher_skipped{0};
+  std::atomic<uint64_t> batcher_copies_hoisted{0};
+  std::atomic<uint64_t> batcher_copies_merged{0};
+  std::atomic<uint64_t> batcher_cb_dst_overflows{0};
 };
 static VkStageProfiler g_vk_prof;
 
@@ -3166,136 +3806,7 @@ struct VkGpuTsProfiler {
   }
 };
 static VkGpuTsProfiler g_vk_ts;
-
-// Fail-closed resource metadata maps for VkCmdBatcher v2 mid-pass texture upload hoisting.
-struct FbImgMeta {
-  VkImage imgs[8]{};
-  uint32_t count = 0;
-  bool unknown = false;
-
-  bool contains(VkImage img) const noexcept {
-    for (uint32_t i = 0; i < count; ++i) {
-      if (imgs[i] == img) return true;
-    }
-    return false;
-  }
-};
-
-struct DsetImgMeta {
-  VkImage imgs[32]{};
-  uint32_t count = 0;
-  bool unknown = false;
-
-  void add(VkImage img) noexcept {
-    if (img == VK_NULL_HANDLE) {
-      unknown = true;
-      return;
-    }
-    for (uint32_t i = 0; i < count; ++i) {
-      if (imgs[i] == img) return;
-    }
-    if (count < 32u) {
-      imgs[count++] = img;
-    } else {
-      unknown = true;
-    }
-  }
-};
-
-static std::mutex g_imgview_mutex;
-static std::unordered_map<VkImageView, VkImage> g_imgview_to_img;
-
-static std::mutex g_fb_mutex;
-static std::unordered_map<VkFramebuffer, FbImgMeta> g_fb_to_imgs;
-
-static std::mutex g_dset_mutex;
-static std::unordered_map<VkDescriptorSet, DsetImgMeta> g_dset_to_imgs;
-static std::unordered_map<VkDescriptorPool, std::vector<VkDescriptorSet>> g_dpool_to_dsets;
-
-static VkImage LookupImgView(VkImageView iv) noexcept {
-  if (iv == VK_NULL_HANDLE) return VK_NULL_HANDLE;
-  std::lock_guard<std::mutex> lk(g_imgview_mutex);
-  auto it = g_imgview_to_img.find(iv);
-  return (it != g_imgview_to_img.end()) ? it->second : VK_NULL_HANDLE;
-}
-
-static void LookupFbImages(VkFramebuffer fb, FbImgMeta& out) noexcept {
-  out = {};
-  if (fb == VK_NULL_HANDLE) {
-    out.unknown = true;
-    return;
-  }
-  std::lock_guard<std::mutex> lk(g_fb_mutex);
-  auto it = g_fb_to_imgs.find(fb);
-  if (it != g_fb_to_imgs.end()) {
-    out = it->second;
-  } else {
-    out.unknown = true;
-  }
-}
-
-static bool ImageInVec(const std::vector<VkImage>& v, VkImage img) noexcept {
-  for (VkImage x : v) {
-    if (x == img) return true;
-  }
-  return false;
-}
-
-static void AddUniqueImage(std::vector<VkImage>& v, VkImage img) {
-  if (img == VK_NULL_HANDLE) return;
-  if (!ImageInVec(v, img)) v.push_back(img);
-}
-
-static bool BufferInVec(const std::vector<VkBuffer>& v, VkBuffer buf) noexcept {
-  for (VkBuffer x : v) {
-    if (x == buf) return true;
-  }
-  return false;
-}
-
-static bool BufferInRanges(const std::vector<struct BufRange>& list, VkBuffer buf) noexcept;
-
-static bool CheckDsetsTouchFb(uint32_t count,
-                              const VkDescriptorSet* sets,
-                              const FbImgMeta& fb) noexcept {
-  if (count == 0u || !sets) return false;
-  if (fb.unknown) return true;
-  std::lock_guard<std::mutex> lk(g_dset_mutex);
-  for (uint32_t i = 0; i < count; ++i) {
-    auto it = g_dset_to_imgs.find(sets[i]);
-    if (it == g_dset_to_imgs.end() || it->second.unknown) return true;
-    for (uint32_t j = 0; j < it->second.count; ++j) {
-      if (fb.contains(it->second.imgs[j])) return true;
-    }
-  }
-  return false;
-}
-
-static void CollectDsetImages(uint32_t count,
-                              const VkDescriptorSet* sets,
-                              std::vector<VkImage>& out_imgs,
-                              bool& out_unknown) {
-  if (count == 0u || !sets || out_unknown) return;
-  std::lock_guard<std::mutex> lk(g_dset_mutex);
-  for (uint32_t i = 0; i < count; ++i) {
-    auto it = g_dset_to_imgs.find(sets[i]);
-    if (it == g_dset_to_imgs.end() || it->second.unknown) {
-      out_unknown = true;
-      return;
-    }
-    for (uint32_t j = 0; j < it->second.count; ++j) {
-      AddUniqueImage(out_imgs, it->second.imgs[j]);
-    }
-  }
-}
-
-static inline bool IsForbiddenHoistImageLayout(VkImageLayout layout) noexcept {
-  return layout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL ||
-         layout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL ||
-         layout == VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL ||
-         layout == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR ||
-         layout == VK_IMAGE_LAYOUT_GENERAL;
-}
+static std::atomic<bool> g_vk_batcher_disabled{false};
 
 // =============================================================================
 // Vulkan Mid-Pass CopyBuffer Hoister & RenderPass Coalescer (Adreno TBDR Fix)
@@ -3305,14 +3816,17 @@ static inline bool IsForbiddenHoistImageLayout(VkImageLayout layout) noexcept {
 // TBDR (both Qualcomm System and Mesa Turnip) to store/reload 2.47 Mpx Color+Depth GMEM
 // to/from LPDDR5 ~237 times/frame (~9 GB/frame wasted bandwidth).
 //
-// This per-thread command-buffer coalescer buffers an active RenderPass and its trailing
-// non-overlapping CopyBuffer + read-only buffer barriers; when the immediately following
-// RenderPass targets the exact same VkFramebuffer + renderArea with compatible attachments
-// and no LOAD_OP_CLEAR, it hoists the CopyBuffer(s) (merged into batched regions with one
-// pre-barrier and one post-barrier) before the open RenderPass and drops the artificial
-// EndRenderPass / BeginRenderPass pair. Zero WAR/WAW/RAW hazards: rejects on any dst/src
-// overlap, any bound index/vertex buffer overlap, any image barrier, any write srcAccess,
-// any compute dispatch, or any CopyBufferToImage.
+// v1.0.29 Hardened CopyBuffer-only coalescer:
+// - NEVER hoists compute dispatches, CopyBufferToImage, image layout barriers, or compute
+//   bindings across RenderPasses (all compute/image/resolve ops flush immediately in exact
+//   original Vulkan order to guarantee zero texture/resolve/layout hazards in Hell & cutscenes).
+// - Tracks EVERY CopyBuffer dst range across the ENTIRE command buffer (cb_copy_dsts, including
+//   copies issued while Idle before RP_1) to prevent hoisting a SharedMemory SSBO overwrite past
+//   an earlier upload in the same command buffer. Intervals are merged so lookups stay small.
+// - Emits narrowed buffer-only VkBufferMemoryBarrier dependencies (excluding COLOR_ATTACHMENT,
+//   DEPTH_STENCIL, ALL_COMMANDS, and MEMORY_READ|WRITE) around hoisted CopyBuffers so Adreno
+//   TBDR never flushes/invalidates unrelated GMEM color/depth tiles.
+// - Can be bypassed completely via DANTES_DISABLE_VK_BATCHER=1 (Turnip Safe Compatibility Mode).
 
 struct RpAttMeta {
   VkFormat format = VK_FORMAT_UNDEFINED;
@@ -3423,11 +3937,38 @@ static inline bool RangesOverlap(const std::vector<BufRange>& list,
   return false;
 }
 
-static bool BufferInRanges(const std::vector<BufRange>& list, VkBuffer buf) noexcept {
-  for (const auto& r : list) {
-    if (r.buf == buf) return true;
+static inline void AddMergedBufRange(std::vector<BufRange>& list,
+                                     VkBuffer buf,
+                                     uint64_t lo,
+                                     uint64_t hi,
+                                     size_t max_entries,
+                                     bool* overflow_flag = nullptr) noexcept {
+  if (hi <= lo) return;
+  size_t i = 0;
+  while (i < list.size()) {
+    BufRange& r = list[i];
+    if (r.buf == buf && r.lo <= hi && lo <= r.hi) {
+      if (r.lo < lo) lo = r.lo;
+      if (r.hi > hi) hi = r.hi;
+      list[i] = list.back();
+      list.pop_back();
+      continue;
+    }
+    ++i;
   }
-  return false;
+  if (max_entries != 0 && list.size() >= max_entries) {
+    if (overflow_flag) *overflow_flag = true;
+    return;
+  }
+  list.push_back({buf, lo, hi});
+}
+
+static inline void PushUniqueBuffer(std::vector<VkBuffer>& list, VkBuffer buf) noexcept {
+  if (buf == VK_NULL_HANDLE) return;
+  for (VkBuffer existing : list) {
+    if (existing == buf) return;
+  }
+  list.push_back(buf);
 }
 
 struct MergedBarrier {
@@ -3455,16 +3996,18 @@ struct MergedBarrier {
   }
 };
 
-struct BatchedCopy {
-  VkBuffer src;
-  VkBuffer dst;
-  std::vector<VkBufferCopy> regions;
+struct BatchedCopyRef {
+  VkBuffer src = VK_NULL_HANDLE;
+  VkBuffer dst = VK_NULL_HANDLE;
+  uint32_t first_reg = 0;
+  uint32_t reg_count = 0;
 };
 
 struct PreCopyBatch {
   MergedBarrier before;
   MergedBarrier after;
-  std::vector<BatchedCopy> copies;
+  std::vector<BatchedCopyRef> copies;
+  std::vector<VkBufferCopy> regions;
 };
 
 enum class RecOpKind : uint8_t {
@@ -3487,8 +4030,6 @@ enum class RecOpKind : uint8_t {
   EndQuery,
   PipelineBarrier,
   CopyBuffer,
-  Dispatch,
-  CopyBufferToImage,
 };
 
 struct RecOp {
@@ -3501,16 +4042,11 @@ struct RecOp {
   float f0 = 0.0f, f1 = 0.0f, f2 = 0.0f, f3 = 0.0f;
 };
 
-struct PreItem {
-  bool is_copy_batch = false;
-  uint32_t copy_batch_idx = 0;
-  RecOp raw_op{};
-};
-
 struct VkCmdBatcher {
   enum class State : uint8_t { Idle, InRenderPass, AfterRenderPass };
   static constexpr uint32_t kMaxMergedPerRp = 512;
   static constexpr size_t kMaxArenaBytes = 8u * 1024u * 1024u;
+  static constexpr size_t kMaxCbCopyDsts = 4096u;
 
   State state = State::Idle;
   VkCommandBuffer active_cmd = VK_NULL_HANDLE;
@@ -3518,7 +4054,6 @@ struct VkCmdBatcher {
   VkRenderPassBeginInfo rp_begin{};
   VkSubpassContents rp_contents = VK_SUBPASS_CONTENTS_INLINE;
   RpMeta rp_meta{};
-  FbImgMeta fb_meta{};
   uint32_t rp_clear_off = 0;
   uint32_t rp_clear_cnt = 0;
   uint32_t merged_count = 0;
@@ -3528,55 +4063,62 @@ struct VkCmdBatcher {
   VkDeviceSize cur_idx_offset = 0;
   uint32_t cur_idx_stride = 2;
 
+  // Command-buffer-wide CopyBuffer dst tracking (cleared ONLY on vkBeginCommandBuffer!).
+  // Prevents hoisting a later CopyBuffer past an earlier upload to the same SharedMemory slot.
+  std::vector<BufRange> cb_copy_dsts;
+  bool cb_copy_dsts_overflow = false;
+
   std::vector<uint8_t> arena;
   std::vector<RecOp> rp_ops;
-  std::vector<RecOp> pending_compute_ops;
-  bool pending_compute_touches_fb = false;
-
   std::vector<RecOp> between_ops;
-  bool between_has_compute_or_img = false;
-  bool between_has_dispatch = false;
-  bool between_has_cimg = false;
-  bool between_has_img_bar = false;
-  bool between_compute_touches_fb = false;
-  uint32_t between_unpaired_dispatches = 0;
 
   std::vector<BufRange> rp_idx_reads;
   std::vector<VkBuffer> rp_vtx_bufs;
-  std::vector<VkImage> rp_sampled_images;
-  bool rp_sampled_unknown = false;
-
   std::vector<VkBuffer> between_gfx_vtx_bufs;
-  std::vector<VkImage> between_gfx_sampled_images;
-  bool between_gfx_sampled_unknown = false;
 
-  std::vector<PreCopyBatch> pre_copy_batches;
-  std::vector<PreItem> pre_items;
-  bool pre_has_dispatch = false;
-
+  PreCopyBatch pre_batch;
   std::vector<BufRange> pre_copy_dsts;
   std::vector<BufRange> pre_copy_srcs;
   std::vector<BufRange> between_copy_dsts;
   std::vector<BufRange> between_copy_srcs;
-
-  std::vector<VkImage> pre_cimg_dsts;
-  std::vector<VkBuffer> pre_cimg_srcs;
-  std::vector<VkImage> between_cimg_dsts;
-  std::vector<VkBuffer> between_cimg_srcs;
+  std::vector<VkBufferCopy> flush_regions;
+  std::vector<VkBuffer> flush_dst_bufs;
+  std::vector<VkBufferMemoryBarrier> flush_buf_barriers;
+  int64_t cb_rec_start_ns = 0;
 
   VkCmdBatcher() {
+    cb_copy_dsts.reserve(256u);
     arena.reserve(256u * 1024u);
     rp_ops.reserve(1024u);
-    pending_compute_ops.reserve(16u);
     between_ops.reserve(64u);
-    rp_idx_reads.reserve(512u);
-    rp_sampled_images.reserve(64u);
-    pre_copy_batches.reserve(16u);
-    pre_items.reserve(64u);
-    pre_copy_dsts.reserve(256u);
-    pre_copy_srcs.reserve(256u);
+    rp_idx_reads.reserve(256u);
+    rp_vtx_bufs.reserve(16u);
+    between_gfx_vtx_bufs.reserve(16u);
+    pre_batch.copies.reserve(32u);
+    pre_batch.regions.reserve(128u);
+    pre_copy_dsts.reserve(128u);
+    pre_copy_srcs.reserve(128u);
     between_copy_dsts.reserve(32u);
     between_copy_srcs.reserve(32u);
+    flush_regions.reserve(128u);
+    flush_dst_bufs.reserve(8u);
+    flush_buf_barriers.reserve(8u);
+  }
+
+  void RecordCbCopyDst(VkBuffer dst, uint32_t regionCount, const VkBufferCopy* pRegions) noexcept {
+    if (cb_copy_dsts_overflow || !pRegions) return;
+    for (uint32_t i = 0; i < regionCount; ++i) {
+      const uint64_t sz = pRegions[i].size;
+      const uint64_t dlo = pRegions[i].dstOffset;
+      if (sz > 0 && dlo <= UINT64_MAX - sz) {
+        AddMergedBufRange(cb_copy_dsts, dst, dlo, dlo + sz, kMaxCbCopyDsts,
+                          &cb_copy_dsts_overflow);
+        if (cb_copy_dsts_overflow) {
+          g_vk_prof.batcher_cb_dst_overflows.fetch_add(1, std::memory_order_relaxed);
+          return;
+        }
+      }
+    }
   }
 
   uint32_t AllocArena(const void* data, size_t bytes) {
@@ -3589,57 +4131,28 @@ struct VkCmdBatcher {
 
   void ClearBetweenFlagsAndLists() noexcept {
     between_ops.clear();
-    between_has_compute_or_img = false;
-    between_has_dispatch = false;
-    between_has_cimg = false;
-    between_has_img_bar = false;
-    between_compute_touches_fb = false;
-    between_unpaired_dispatches = 0;
     between_gfx_vtx_bufs.clear();
-    between_gfx_sampled_images.clear();
-    between_gfx_sampled_unknown = false;
     between_copy_dsts.clear();
     between_copy_srcs.clear();
-    between_cimg_dsts.clear();
-    between_cimg_srcs.clear();
   }
 
   void ResetState() noexcept {
     state = State::Idle;
     active_cmd = VK_NULL_HANDLE;
-    fb_meta = {};
     rp_clear_off = 0;
     rp_clear_cnt = 0;
     merged_count = 0;
     arena.clear();
     rp_ops.clear();
-    pending_compute_ops.clear();
-    pending_compute_touches_fb = false;
     ClearBetweenFlagsAndLists();
     rp_idx_reads.clear();
     rp_vtx_bufs.clear();
-    rp_sampled_images.clear();
-    rp_sampled_unknown = false;
-    pre_copy_batches.clear();
-    pre_items.clear();
-    pre_has_dispatch = false;
+    pre_batch.before.clear();
+    pre_batch.after.clear();
+    pre_batch.copies.clear();
+    pre_batch.regions.clear();
     pre_copy_dsts.clear();
     pre_copy_srcs.clear();
-    pre_cimg_dsts.clear();
-    pre_cimg_srcs.clear();
-  }
-
-  PreCopyBatch& EnsureTrailingCopyBatch() {
-    if (!pre_items.empty() && pre_items.back().is_copy_batch) {
-      return pre_copy_batches[pre_items.back().copy_batch_idx];
-    }
-    const uint32_t idx = static_cast<uint32_t>(pre_copy_batches.size());
-    pre_copy_batches.emplace_back();
-    PreItem item{};
-    item.is_copy_batch = true;
-    item.copy_batch_idx = idx;
-    pre_items.push_back(item);
-    return pre_copy_batches[idx];
   }
 
   static void EmitMergedBarrier(VkCommandBuffer cmd, const MergedBarrier& b) noexcept {
@@ -3763,43 +4276,28 @@ struct VkCmdBatcher {
                                     reinterpret_cast<VkBuffer>(op.h1), op.u0, regs);
         break;
       }
-      case RecOpKind::Dispatch:
-        g_vk_prof.dispatches.fetch_add(1, std::memory_order_relaxed);
-        g_vk_prof.workgroups.fetch_add(
-            static_cast<uint64_t>(op.u0) * op.u1 * op.u2, std::memory_order_relaxed);
-        g_vk_prof.real_cmd_dispatch(cmd, op.u0, op.u1, op.u2);
-        break;
-      case RecOpKind::CopyBufferToImage:
-        g_vk_prof.copy_imgs.fetch_add(1, std::memory_order_relaxed);
-        g_vk_prof.real_cmd_copy_buf_to_img(
-            cmd, reinterpret_cast<VkBuffer>(op.h0), reinterpret_cast<VkImage>(op.h1),
-            static_cast<VkImageLayout>(op.u1), op.u0,
-            op.u0 ? reinterpret_cast<const VkBufferImageCopy*>(base + op.off0) : nullptr);
-        break;
     }
   }
 
   void CommitBetweenIntoMerged() {
     const uint8_t* base = arena.data();
-    const bool is_tex_merge = between_has_cimg || between_has_img_bar;
-    bool saw_between_dispatch = false;
-
     for (const auto& op : between_ops) {
       if (op.is_gfx_state) {
         rp_ops.push_back(op);
       } else if (op.kind == RecOpKind::CopyBuffer) {
-        PreCopyBatch& cb = EnsureTrailingCopyBatch();
         VkBuffer src = reinterpret_cast<VkBuffer>(op.h0);
         VkBuffer dst = reinterpret_cast<VkBuffer>(op.h1);
         const auto* regs = reinterpret_cast<const VkBufferCopy*>(base + op.off0);
-        if (!cb.copies.empty() && cb.copies.back().src == src && cb.copies.back().dst == dst) {
-          cb.copies.back().regions.insert(cb.copies.back().regions.end(), regs, regs + op.u0);
+        const uint32_t first_reg = static_cast<uint32_t>(pre_batch.regions.size());
+        pre_batch.regions.insert(pre_batch.regions.end(), regs, regs + op.u0);
+        if (!pre_batch.copies.empty() && pre_batch.copies.back().src == src &&
+            pre_batch.copies.back().dst == dst) {
+          pre_batch.copies.back().reg_count += op.u0;
         } else {
-          BatchedCopy bc{src, dst, {}};
-          bc.regions.assign(regs, regs + op.u0);
-          cb.copies.push_back(std::move(bc));
+          pre_batch.copies.push_back({src, dst, first_reg, op.u0});
         }
-      } else if (op.kind == RecOpKind::PipelineBarrier && !saw_between_dispatch && op.h1 == 0) {
+        g_vk_prof.batcher_copies_hoisted.fetch_add(1, std::memory_order_relaxed);
+      } else if (op.kind == RecOpKind::PipelineBarrier) {
         const uint32_t mb_cnt = static_cast<uint32_t>(op.h0 & 0xFFFFFFFFu);
         const uint32_t bb_cnt = static_cast<uint32_t>(op.h0 >> 32);
         VkAccessFlags sa = 0, da = 0;
@@ -3817,117 +4315,197 @@ struct VkCmdBatcher {
             da |= bbs[i].dstAccessMask;
           }
         }
-        if ((sa & VK_ACCESS_SHADER_WRITE_BIT) != 0) {
-          PreItem item{};
-          item.is_copy_batch = false;
-          item.raw_op = op;
-          pre_items.push_back(item);
-        } else {
-          PreCopyBatch& cb = EnsureTrailingCopyBatch();
-          const VkPipelineStageFlags ss = static_cast<VkPipelineStageFlags>(op.u0);
-          const VkPipelineStageFlags ds = static_cast<VkPipelineStageFlags>(op.u1);
-          bool classified = false;
-          if ((ds & VK_PIPELINE_STAGE_TRANSFER_BIT) ||
-              (da & (VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT))) {
-            cb.before.add(ss, ds, sa, da);
-            classified = true;
-          }
-          if ((ss & VK_PIPELINE_STAGE_TRANSFER_BIT) ||
-              (sa & (VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT))) {
-            cb.after.add(ss, ds, sa, da);
-            classified = true;
-          }
-          if (!classified) {
-            cb.after.add(ss, ds, sa, da);
-          }
+        const VkPipelineStageFlags ss = static_cast<VkPipelineStageFlags>(op.u0);
+        const VkPipelineStageFlags ds = static_cast<VkPipelineStageFlags>(op.u1);
+        bool classified = false;
+        if ((ds & VK_PIPELINE_STAGE_TRANSFER_BIT) ||
+            (da & (VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT))) {
+          pre_batch.before.add(ss, ds, sa, da);
+          classified = true;
         }
-      } else {
-        if (op.kind == RecOpKind::Dispatch) saw_between_dispatch = true;
-        PreItem item{};
-        item.is_copy_batch = false;
-        item.raw_op = op;
-        pre_items.push_back(item);
+        if ((ss & VK_PIPELINE_STAGE_TRANSFER_BIT) ||
+            (sa & (VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT))) {
+          pre_batch.after.add(ss, ds, sa, da);
+          classified = true;
+        }
+        if (!classified) {
+          pre_batch.after.add(ss, ds, sa, da);
+        }
       }
     }
 
-    if (!between_gfx_vtx_bufs.empty()) {
-      rp_vtx_bufs.insert(rp_vtx_bufs.end(), between_gfx_vtx_bufs.begin(), between_gfx_vtx_bufs.end());
+    for (VkBuffer vb : between_gfx_vtx_bufs) {
+      PushUniqueBuffer(rp_vtx_bufs, vb);
     }
-    if (between_gfx_sampled_unknown) {
-      rp_sampled_unknown = true;
-    } else {
-      for (VkImage img : between_gfx_sampled_images) AddUniqueImage(rp_sampled_images, img);
+    for (const auto& r : between_copy_dsts) {
+      AddMergedBufRange(pre_copy_dsts, r.buf, r.lo, r.hi, 0);
+      if (!cb_copy_dsts_overflow) {
+        AddMergedBufRange(cb_copy_dsts, r.buf, r.lo, r.hi, kMaxCbCopyDsts,
+                          &cb_copy_dsts_overflow);
+        if (cb_copy_dsts_overflow) {
+          g_vk_prof.batcher_cb_dst_overflows.fetch_add(1, std::memory_order_relaxed);
+        }
+      }
     }
-    pre_copy_dsts.insert(pre_copy_dsts.end(), between_copy_dsts.begin(), between_copy_dsts.end());
-    pre_copy_srcs.insert(pre_copy_srcs.end(), between_copy_srcs.begin(), between_copy_srcs.end());
-    for (VkImage img : between_cimg_dsts) AddUniqueImage(pre_cimg_dsts, img);
-    for (VkBuffer buf : between_cimg_srcs) {
-      if (!BufferInVec(pre_cimg_srcs, buf)) pre_cimg_srcs.push_back(buf);
+    for (const auto& r : between_copy_srcs) {
+      AddMergedBufRange(pre_copy_srcs, r.buf, r.lo, r.hi, 0);
     }
-    pre_has_dispatch = pre_has_dispatch || between_has_dispatch;
 
     ClearBetweenFlagsAndLists();
     ++merged_count;
     g_vk_prof.rp_merged.fetch_add(1, std::memory_order_relaxed);
-    if (is_tex_merge) {
-      g_vk_prof.rp_merged_tex.fetch_add(1, std::memory_order_relaxed);
-    }
     state = State::InRenderPass;
   }
 
   void Flush() noexcept {
     if (state == State::Idle) return;
+    g_vk_prof.batcher_flushes.fetch_add(1, std::memory_order_relaxed);
     VkCommandBuffer cmd = active_cmd;
-    // 1. Emit hoisted pre-renderpass CopyBatches and texture-upload RawOps in exact order.
-    int32_t last_dispatch_idx = -1;
-    for (size_t i = 0; i < pre_items.size(); ++i) {
-      if (!pre_items[i].is_copy_batch && pre_items[i].raw_op.kind == RecOpKind::Dispatch) {
-        last_dispatch_idx = static_cast<int32_t>(i);
+    // 1. Emit hoisted pre-renderpass CopyBuffer batch with narrowed buffer-only pipeline
+    //    barriers (NO ALL_COMMANDS_BIT and NO MEMORY_READ|WRITE) so Adreno TBDR never
+    //    flushes/invalidates unrelated GMEM color/depth tiles.
+    if (!pre_batch.copies.empty()) {
+      const VkPipelineStageFlags buf_stages =
+          VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT | VK_PIPELINE_STAGE_VERTEX_INPUT_BIT |
+          VK_PIPELINE_STAGE_VERTEX_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
+          VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT |
+          g_vk_extra_shader_stages.load(std::memory_order_relaxed);
+
+      if (pre_batch.copies.size() > 1u) {
+        std::stable_sort(pre_batch.copies.begin(), pre_batch.copies.end(),
+                         [](const BatchedCopyRef& a, const BatchedCopyRef& b) {
+                           return a.src < b.src || (a.src == b.src && a.dst < b.dst);
+                         });
       }
-    }
-    bool saw_dispatch_before = false;
-    for (size_t i = 0; i < pre_items.size(); ++i) {
-      const PreItem& item = pre_items[i];
-      if (item.is_copy_batch) {
-        PreCopyBatch& cb = pre_copy_batches[item.copy_batch_idx];
-        if (!cb.copies.empty()) {
-          if (saw_dispatch_before) {
-            cb.before.add(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                          VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT,
-                          VK_ACCESS_TRANSFER_WRITE_BIT);
-          }
-          EmitMergedBarrier(cmd, cb.before);
-          for (const auto& bc : cb.copies) {
-            uint64_t bytes = 0;
-            for (const auto& r : bc.regions) bytes += r.size;
-            g_vk_prof.copy_bufs.fetch_add(1, std::memory_order_relaxed);
-            g_vk_prof.copy_buf_bytes.fetch_add(bytes, std::memory_order_relaxed);
-            g_vk_prof.real_cmd_copy_buf(cmd, bc.src, bc.dst,
-                                        static_cast<uint32_t>(bc.regions.size()), bc.regions.data());
-          }
-          VkPipelineStageFlags dst_stage =
-              VK_PIPELINE_STAGE_VERTEX_INPUT_BIT | VK_PIPELINE_STAGE_VERTEX_SHADER_BIT |
-              VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
-          if (static_cast<int32_t>(i) < last_dispatch_idx) {
-            dst_stage |= VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
-          }
-          cb.after.add(VK_PIPELINE_STAGE_TRANSFER_BIT, dst_stage,
-                       VK_ACCESS_TRANSFER_WRITE_BIT,
-                       VK_ACCESS_INDEX_READ_BIT | VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT |
-                           VK_ACCESS_SHADER_READ_BIT);
-          EmitMergedBarrier(cmd, cb.after);
-        } else if (cb.before.valid || cb.after.valid) {
-          MergedBarrier combined = cb.before;
-          if (cb.after.valid) {
-            combined.add(cb.after.srcStage, cb.after.dstStage,
-                         cb.after.srcAccess, cb.after.dstAccess);
-          }
-          EmitMergedBarrier(cmd, combined);
+
+      flush_dst_bufs.clear();
+      flush_buf_barriers.clear();
+      for (const auto& bc : pre_batch.copies) {
+        const VkBufferCopy* regs = pre_batch.regions.data() + bc.first_reg;
+        VkDeviceSize lo = UINT64_MAX;
+        VkDeviceSize hi = 0;
+        for (uint32_t r = 0; r < bc.reg_count; ++r) {
+          if (regs[r].size == 0) continue;
+          const VkDeviceSize rlo = regs[r].dstOffset;
+          const VkDeviceSize rhi = rlo + regs[r].size;
+          if (rlo < lo) lo = rlo;
+          if (rhi > hi) hi = rhi;
         }
-      } else {
-        ReplayOp(cmd, item.raw_op);
-        if (item.raw_op.kind == RecOpKind::Dispatch) saw_dispatch_before = true;
+        if (lo >= hi) continue;
+        size_t idx = 0;
+        for (; idx < flush_dst_bufs.size(); ++idx) {
+          if (flush_dst_bufs[idx] == bc.dst) break;
+        }
+        if (idx == flush_dst_bufs.size()) {
+          flush_dst_bufs.push_back(bc.dst);
+          VkBufferMemoryBarrier bb{};
+          bb.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+          bb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+          bb.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+          bb.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+          bb.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+          bb.buffer = bc.dst;
+          bb.offset = lo;
+          bb.size = hi - lo;
+          flush_buf_barriers.push_back(bb);
+        } else {
+          auto& bb = flush_buf_barriers[idx];
+          const VkDeviceSize cur_hi = bb.offset + bb.size;
+          if (lo < bb.offset) bb.offset = lo;
+          bb.size = (hi > cur_hi ? hi : cur_hi) - bb.offset;
+        }
       }
+      VkMemoryBarrier pre_mb{};
+      uint32_t pre_mb_cnt = 0;
+      if (pre_batch.before.valid && (pre_batch.before.srcAccess || pre_batch.before.dstAccess)) {
+        pre_mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        pre_mb.srcAccessMask = pre_batch.before.srcAccess;
+        pre_mb.dstAccessMask = pre_batch.before.dstAccess;
+        pre_mb_cnt = 1u;
+      }
+      g_vk_prof.barriers.fetch_add(1, std::memory_order_relaxed);
+      g_vk_prof.real_cmd_barrier(
+          cmd,
+          pre_batch.before.srcStage | buf_stages,
+          pre_batch.before.dstStage | VK_PIPELINE_STAGE_TRANSFER_BIT,
+          0, pre_mb_cnt, pre_mb_cnt ? &pre_mb : nullptr,
+          static_cast<uint32_t>(flush_buf_barriers.size()), flush_buf_barriers.data(),
+          0, nullptr);
+
+      // Coalesce same-(src, dst) groups and contiguous VkBufferCopy regions (zero heap allocs).
+      uint64_t merged_extra = 0;
+      uint64_t emitted_copies = 0;
+      uint64_t copied_bytes = 0;
+      for (size_t i = 0; i < pre_batch.copies.size();) {
+        const VkBuffer src = pre_batch.copies[i].src;
+        const VkBuffer dst = pre_batch.copies[i].dst;
+        flush_regions.clear();
+        size_t j = i;
+        while (j < pre_batch.copies.size() &&
+               pre_batch.copies[j].src == src &&
+               pre_batch.copies[j].dst == dst) {
+          const auto& ref = pre_batch.copies[j++];
+          const VkBufferCopy* regs = pre_batch.regions.data() + ref.first_reg;
+          for (uint32_t r = 0; r < ref.reg_count; ++r) {
+            copied_bytes += regs[r].size;
+            if (!flush_regions.empty() &&
+                flush_regions.back().srcOffset + flush_regions.back().size == regs[r].srcOffset &&
+                flush_regions.back().dstOffset + flush_regions.back().size == regs[r].dstOffset) {
+              flush_regions.back().size += regs[r].size;
+              ++merged_extra;
+            } else {
+              flush_regions.push_back(regs[r]);
+            }
+          }
+        }
+        if (j - i > 1u) {
+          merged_extra += static_cast<uint64_t>(j - i - 1u);
+        }
+        g_vk_prof.real_cmd_copy_buf(cmd, src, dst,
+                                    static_cast<uint32_t>(flush_regions.size()),
+                                    flush_regions.data());
+        ++emitted_copies;
+        i = j;
+      }
+      g_vk_prof.copy_bufs.fetch_add(emitted_copies, std::memory_order_relaxed);
+      g_vk_prof.copy_buf_bytes.fetch_add(copied_bytes, std::memory_order_relaxed);
+      if (merged_extra > 0) {
+        g_vk_prof.batcher_copies_merged.fetch_add(merged_extra, std::memory_order_relaxed);
+      }
+
+      // Narrowed post-copy visibility barrier (buffer-scoped, exact consumer accesses only).
+      constexpr VkAccessFlags kBufConsumerAccess =
+          VK_ACCESS_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_INDEX_READ_BIT |
+          VK_ACCESS_VERTEX_ATTRIBUTE_READ_BIT | VK_ACCESS_UNIFORM_READ_BIT |
+          VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
+          VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT;
+      for (auto& bb : flush_buf_barriers) {
+        bb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        bb.dstAccessMask = kBufConsumerAccess;
+      }
+      VkMemoryBarrier post_mb{};
+      uint32_t post_mb_cnt = 0;
+      if (pre_batch.after.valid && (pre_batch.after.srcAccess || pre_batch.after.dstAccess)) {
+        post_mb.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+        post_mb.srcAccessMask = pre_batch.after.srcAccess;
+        post_mb.dstAccessMask = pre_batch.after.dstAccess;
+        post_mb_cnt = 1u;
+      }
+      g_vk_prof.barriers.fetch_add(1, std::memory_order_relaxed);
+      g_vk_prof.real_cmd_barrier(
+          cmd,
+          pre_batch.after.srcStage | VK_PIPELINE_STAGE_TRANSFER_BIT,
+          pre_batch.after.dstStage | buf_stages,
+          0, post_mb_cnt, post_mb_cnt ? &post_mb : nullptr,
+          static_cast<uint32_t>(flush_buf_barriers.size()), flush_buf_barriers.data(),
+          0, nullptr);
+    } else if (pre_batch.before.valid || pre_batch.after.valid) {
+      MergedBarrier combined = pre_batch.before;
+      if (pre_batch.after.valid) {
+        combined.add(pre_batch.after.srcStage, pre_batch.after.dstStage,
+                     pre_batch.after.srcAccess, pre_batch.after.dstAccess);
+      }
+      EmitMergedBarrier(cmd, combined);
     }
 
     // 2. Emit merged RenderPass once.
@@ -3944,15 +4522,20 @@ struct VkCmdBatcher {
       ReplayOp(cmd, op);
     }
 
-    if (state == State::InRenderPass) {
-      // Mid-RP flush (rare, e.g. arena limit): preserve compute bind state inside open RP.
-      for (const auto& op : pending_compute_ops) {
-        ReplayOp(cmd, op);
-      }
-    } else if (state == State::AfterRenderPass) {
+    if (state == State::AfterRenderPass) {
       g_vk_prof.real_cmd_end_rp(cmd);
       for (const auto& op : between_ops) {
         ReplayOp(cmd, op);
+      }
+      if (!cb_copy_dsts_overflow && !between_copy_dsts.empty()) {
+        for (const auto& r : between_copy_dsts) {
+          AddMergedBufRange(cb_copy_dsts, r.buf, r.lo, r.hi, kMaxCbCopyDsts,
+                            &cb_copy_dsts_overflow);
+          if (cb_copy_dsts_overflow) {
+            g_vk_prof.batcher_cb_dst_overflows.fetch_add(1, std::memory_order_relaxed);
+            break;
+          }
+        }
       }
     }
     ResetState();
@@ -4126,14 +4709,22 @@ static VKAPI_ATTR VkResult VKAPI_CALL HookedVkCreateGraphicsPipelines(
   }
 
   ScopedAndroidTrace trace("Dantes Vulkan compile graphics");
+  const int64_t t0 = ProfNowNs();
   VkResult res = g_vk_pipeline_cache.real_create_graphics(
       device, pipelineCache, createInfoCount, pCreateInfos, pAllocator, pPipelines);
+  const int64_t now_ns = ProfNowNs();
+  const int64_t dt = now_ns - t0;
+  g_vk_prof.compile_calls.fetch_add(1, std::memory_order_relaxed);
+  if (dt > 0) {
+    g_vk_prof.compile_ns.fetch_add(static_cast<uint64_t>(dt), std::memory_order_relaxed);
+    ProfUpdateMax(g_vk_prof.compile_max_ns, static_cast<uint64_t>(dt));
+    if (dt >= 8000000LL) {
+      g_vk_prof.compile_stalls.fetch_add(1, std::memory_order_relaxed);
+    }
+  }
   if (res == VK_SUCCESS && substituted && createInfoCount > 0) {
     g_vk_pipeline_cache.pipelines_created.fetch_add(createInfoCount, std::memory_order_relaxed);
-    struct timespec ts{};
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    g_vk_pipeline_cache.last_compile_ns.store(
-        static_cast<int64_t>(ts.tv_sec) * 1000000000LL + ts.tv_nsec, std::memory_order_relaxed);
+    g_vk_pipeline_cache.last_compile_ns.store(now_ns, std::memory_order_relaxed);
   }
   return res;
 }
@@ -4155,14 +4746,22 @@ static VKAPI_ATTR VkResult VKAPI_CALL HookedVkCreateComputePipelines(
   }
 
   ScopedAndroidTrace trace("Dantes Vulkan compile compute");
+  const int64_t t0 = ProfNowNs();
   VkResult res = g_vk_pipeline_cache.real_create_compute(
       device, pipelineCache, createInfoCount, pCreateInfos, pAllocator, pPipelines);
+  const int64_t now_ns = ProfNowNs();
+  const int64_t dt = now_ns - t0;
+  g_vk_prof.compile_calls.fetch_add(1, std::memory_order_relaxed);
+  if (dt > 0) {
+    g_vk_prof.compile_ns.fetch_add(static_cast<uint64_t>(dt), std::memory_order_relaxed);
+    ProfUpdateMax(g_vk_prof.compile_max_ns, static_cast<uint64_t>(dt));
+    if (dt >= 8000000LL) {
+      g_vk_prof.compile_stalls.fetch_add(1, std::memory_order_relaxed);
+    }
+  }
   if (res == VK_SUCCESS && substituted && createInfoCount > 0) {
     g_vk_pipeline_cache.pipelines_created.fetch_add(createInfoCount, std::memory_order_relaxed);
-    struct timespec ts{};
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    g_vk_pipeline_cache.last_compile_ns.store(
-        static_cast<int64_t>(ts.tv_sec) * 1000000000LL + ts.tv_nsec, std::memory_order_relaxed);
+    g_vk_pipeline_cache.last_compile_ns.store(now_ns, std::memory_order_relaxed);
   }
   return res;
 }
@@ -4215,6 +4814,23 @@ static void MaybeScheduleBackgroundVkCacheFlush() noexcept {
   }
 }
 
+static VKAPI_ATTR VkResult VKAPI_CALL HookedVkCreateCommandPool(
+    VkDevice device,
+    const VkCommandPoolCreateInfo* pCreateInfo,
+    const VkAllocationCallbacks* pAllocator,
+    VkCommandPool* pCommandPool) {
+  if (pCreateInfo && (pCreateInfo->flags & VK_COMMAND_POOL_CREATE_TRANSIENT_BIT) != 0) {
+    // Adreno (both Qualcomm OEM and Mesa Turnip) frees and re-zeroes TRANSIENT command pool
+    // memory on every reset (calloc + madvise per submission). Keeping pool memory eliminates
+    // per-frame kernel mmap/madvise overhead.
+    VkCommandPoolCreateInfo copy = *pCreateInfo;
+    copy.flags &= ~VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
+    g_vk_cmdpool_transient_stripped.fetch_add(1, std::memory_order_relaxed);
+    return g_vk_prof.real_create_cmd_pool(device, &copy, pAllocator, pCommandPool);
+  }
+  return g_vk_prof.real_create_cmd_pool(device, pCreateInfo, pAllocator, pCommandPool);
+}
+
 static VKAPI_ATTR VkResult VKAPI_CALL HookedVkCreateSwapchainKHR(
     VkDevice device,
     const VkSwapchainCreateInfoKHR* pCreateInfo,
@@ -4241,10 +4857,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL HookedVkWaitForFences(
     const VkFence* pFences,
     VkBool32 waitAll,
     uint64_t timeout) {
+  if (timeout == 0) {
+    return g_vk_prof.real_wait_for_fences(device, fenceCount, pFences, waitAll, 0);
+  }
   const int64_t t0 = ProfNowNs();
   VkResult res = g_vk_prof.real_wait_for_fences(device, fenceCount, pFences, waitAll, timeout);
   const int64_t dt = ProfNowNs() - t0;
-  if (timeout > 0 && dt > 0) {
+  if (dt > 0) {
     g_vk_prof.wait_calls.fetch_add(1, std::memory_order_relaxed);
     g_vk_prof.wait_ns.fetch_add(static_cast<uint64_t>(dt), std::memory_order_relaxed);
     ProfUpdateMax(g_vk_prof.wait_max_ns, static_cast<uint64_t>(dt));
@@ -4267,8 +4886,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL HookedVkBeginCommandBuffer(
   b.cur_idx_buf = VK_NULL_HANDLE;
   b.cur_idx_offset = 0;
   b.cur_idx_stride = 2;
+  b.cb_copy_dsts.clear();
+  b.cb_copy_dsts_overflow = false;
+  const bool is_primary = (!pBeginInfo || pBeginInfo->pInheritanceInfo == nullptr);
+  b.cb_rec_start_ns = is_primary ? ProfNowNs() : 0;
   VkResult res = g_vk_prof.real_begin_cb(cmd, pBeginInfo);
-  if (res == VK_SUCCESS && (!pBeginInfo || pBeginInfo->pInheritanceInfo == nullptr)) {
+  if (res == VK_SUCCESS && is_primary) {
     b.ts_slot = g_vk_ts.BeginCmd(cmd);
   }
   return res;
@@ -4283,7 +4906,13 @@ static VKAPI_ATTR VkResult VKAPI_CALL HookedVkEndCommandBuffer(VkCommandBuffer c
     b.Flush();
   }
   g_vk_ts.EndCmd(cmd, b.ts_slot);
-  return g_vk_prof.real_end_cb(cmd);
+  VkResult res = g_vk_prof.real_end_cb(cmd);
+  if (b.cb_rec_start_ns > 0) {
+    const int64_t dt = ProfNowNs() - b.cb_rec_start_ns;
+    b.cb_rec_start_ns = 0;
+    if (dt > 0) ProfUpdateMax(g_vk_prof.cb_rec_max_ns, static_cast<uint64_t>(dt));
+  }
+  return res;
 }
 
 static VKAPI_ATTR void VKAPI_CALL HookedVkCmdBeginRenderPass(
@@ -4291,32 +4920,38 @@ static VKAPI_ATTR void VKAPI_CALL HookedVkCmdBeginRenderPass(
     const VkRenderPassBeginInfo* pRenderPassBegin,
     VkSubpassContents contents) {
   g_vk_prof.raw_rp_count.fetch_add(1, std::memory_order_relaxed);
+  if (g_vk_batcher_disabled.load(std::memory_order_relaxed)) {
+    g_vk_prof.batcher_skipped.fetch_add(1, std::memory_order_relaxed);
+    g_vk_prof.rp_count.fetch_add(1, std::memory_order_relaxed);
+    if (pRenderPassBegin) {
+      const uint64_t px = static_cast<uint64_t>(pRenderPassBegin->renderArea.extent.width) *
+                          static_cast<uint64_t>(pRenderPassBegin->renderArea.extent.height);
+      g_vk_prof.rp_pixels.fetch_add(px, std::memory_order_relaxed);
+    }
+    g_vk_prof.real_cmd_begin_rp(cmd, pRenderPassBegin, contents);
+    return;
+  }
   auto& b = t_vk_batcher;
   b.EnsureIdleOrSameCmd(cmd);
 
   if (b.state == VkCmdBatcher::State::AfterRenderPass) {
-    if (b.between_unpaired_dispatches != 0u || b.between_compute_touches_fb) {
-      g_vk_prof.brk_disp.fetch_add(1, std::memory_order_relaxed);
-      b.Flush();
-    } else {
-      RpMeta meta_b{};
-      bool is_clear_reject = false;
-      if (pRenderPassBegin &&
-          b.merged_count < VkCmdBatcher::kMaxMergedPerRp &&
-          b.arena.size() < VkCmdBatcher::kMaxArenaBytes &&
-          LookupRpMeta(pRenderPassBegin->renderPass, meta_b) &&
-          CanMergeRenderPass(b.rp_meta, meta_b, b.rp_begin, *pRenderPassBegin,
-                             b.rp_contents, contents, is_clear_reject)) {
-        b.CommitBetweenIntoMerged();
-        return;
-      }
-      if (is_clear_reject) {
-        g_vk_prof.brk_clr.fetch_add(1, std::memory_order_relaxed);
-      } else {
-        g_vk_prof.brk_fb.fetch_add(1, std::memory_order_relaxed);
-      }
-      b.Flush();
+    RpMeta meta_b{};
+    bool is_clear_reject = false;
+    if (pRenderPassBegin &&
+        b.merged_count < VkCmdBatcher::kMaxMergedPerRp &&
+        b.arena.size() < VkCmdBatcher::kMaxArenaBytes &&
+        LookupRpMeta(pRenderPassBegin->renderPass, meta_b) &&
+        CanMergeRenderPass(b.rp_meta, meta_b, b.rp_begin, *pRenderPassBegin,
+                           b.rp_contents, contents, is_clear_reject)) {
+      b.CommitBetweenIntoMerged();
+      return;
     }
+    if (is_clear_reject) {
+      g_vk_prof.brk_clr.fetch_add(1, std::memory_order_relaxed);
+    } else {
+      g_vk_prof.brk_fb.fetch_add(1, std::memory_order_relaxed);
+    }
+    b.Flush();
   } else if (b.state == VkCmdBatcher::State::InRenderPass) {
     b.Flush();
   }
@@ -4332,7 +4967,6 @@ static VKAPI_ATTR void VKAPI_CALL HookedVkCmdBeginRenderPass(
     b.rp_begin = *pRenderPassBegin;
     b.rp_contents = contents;
     b.rp_meta = meta_a;
-    LookupFbImages(pRenderPassBegin->framebuffer, b.fb_meta);
     b.merged_count = 0;
     if (pRenderPassBegin->clearValueCount > 0 && pRenderPassBegin->pClearValues) {
       b.rp_clear_cnt = pRenderPassBegin->clearValueCount;
@@ -4359,14 +4993,6 @@ static VKAPI_ATTR void VKAPI_CALL HookedVkCmdEndRenderPass(VkCommandBuffer cmd) 
   auto& b = t_vk_batcher;
   if (b.state == VkCmdBatcher::State::InRenderPass && b.active_cmd == cmd) {
     b.state = VkCmdBatcher::State::AfterRenderPass;
-    if (!b.pending_compute_ops.empty()) {
-      b.between_ops.insert(b.between_ops.end(),
-                           b.pending_compute_ops.begin(), b.pending_compute_ops.end());
-      b.pending_compute_ops.clear();
-      b.between_has_compute_or_img = true;
-      b.between_compute_touches_fb = b.between_compute_touches_fb || b.pending_compute_touches_fb;
-      b.pending_compute_touches_fb = false;
-    }
     return;
   }
   b.EnsureIdleOrSameCmd(cmd);
@@ -4390,21 +5016,6 @@ static VKAPI_ATTR void VKAPI_CALL HookedVkCmdBindPipeline(
   auto& b = t_vk_batcher;
   b.EnsureIdleOrSameCmd(cmd);
   if (b.state != VkCmdBatcher::State::Idle) {
-    if (pipelineBindPoint == VK_PIPELINE_BIND_POINT_COMPUTE) {
-      RecOp op{};
-      op.kind = RecOpKind::BindPipeline;
-      op.u0 = static_cast<uint32_t>(pipelineBindPoint);
-      op.h0 = reinterpret_cast<uint64_t>(pipeline);
-      if (b.state == VkCmdBatcher::State::InRenderPass) {
-        // Compute bind point is independent of graphics RenderPass in Vulkan; defer to
-        // post-EndRenderPass so LoadTextureDataFromResidentMemoryImpl never splits RP_1 early.
-        b.pending_compute_ops.push_back(op);
-      } else {
-        b.between_ops.push_back(op);
-        b.between_has_compute_or_img = true;
-      }
-      return;
-    }
     if (pipelineBindPoint != VK_PIPELINE_BIND_POINT_GRAPHICS) {
       if (b.state == VkCmdBatcher::State::AfterRenderPass) {
         g_vk_prof.brk_disp.fetch_add(1, std::memory_order_relaxed);
@@ -4435,38 +5046,6 @@ static VKAPI_ATTR void VKAPI_CALL HookedVkCmdBindDescriptorSets(
   auto& b = t_vk_batcher;
   b.EnsureIdleOrSameCmd(cmd);
   if (b.state != VkCmdBatcher::State::Idle) {
-    if (pipelineBindPoint == VK_PIPELINE_BIND_POINT_COMPUTE) {
-      const bool touches_fb = CheckDsetsTouchFb(descriptorSetCount, pDescriptorSets, b.fb_meta);
-      if (b.state == VkCmdBatcher::State::AfterRenderPass &&
-          (touches_fb || b.arena.size() >= VkCmdBatcher::kMaxArenaBytes)) {
-        g_vk_prof.brk_disp.fetch_add(1, std::memory_order_relaxed);
-        b.Flush();
-        g_vk_prof.real_cmd_bind_dsets(cmd, pipelineBindPoint, layout, firstSet, descriptorSetCount,
-                                      pDescriptorSets, dynamicOffsetCount, pDynamicOffsets);
-        return;
-      }
-      RecOp op{};
-      op.kind = RecOpKind::BindDescriptorSets;
-      op.u0 = static_cast<uint32_t>(pipelineBindPoint);
-      op.h0 = reinterpret_cast<uint64_t>(layout);
-      op.u1 = firstSet;
-      op.u2 = descriptorSetCount;
-      op.u3 = dynamicOffsetCount;
-      if (descriptorSetCount && pDescriptorSets) {
-        op.off0 = b.AllocArena(pDescriptorSets, sizeof(VkDescriptorSet) * descriptorSetCount);
-      }
-      if (dynamicOffsetCount && pDynamicOffsets) {
-        op.off1 = b.AllocArena(pDynamicOffsets, sizeof(uint32_t) * dynamicOffsetCount);
-      }
-      if (b.state == VkCmdBatcher::State::InRenderPass) {
-        if (touches_fb) b.pending_compute_touches_fb = true;
-        b.pending_compute_ops.push_back(op);
-      } else {
-        b.between_ops.push_back(op);
-        b.between_has_compute_or_img = true;
-      }
-      return;
-    }
     if (pipelineBindPoint != VK_PIPELINE_BIND_POINT_GRAPHICS) {
       if (b.state == VkCmdBatcher::State::AfterRenderPass) {
         g_vk_prof.brk_disp.fetch_add(1, std::memory_order_relaxed);
@@ -4475,12 +5054,6 @@ static VKAPI_ATTR void VKAPI_CALL HookedVkCmdBindDescriptorSets(
       g_vk_prof.real_cmd_bind_dsets(cmd, pipelineBindPoint, layout, firstSet, descriptorSetCount,
                                     pDescriptorSets, dynamicOffsetCount, pDynamicOffsets);
       return;
-    }
-    if (b.state == VkCmdBatcher::State::InRenderPass) {
-      CollectDsetImages(descriptorSetCount, pDescriptorSets, b.rp_sampled_images, b.rp_sampled_unknown);
-    } else {
-      CollectDsetImages(descriptorSetCount, pDescriptorSets,
-                        b.between_gfx_sampled_images, b.between_gfx_sampled_unknown);
     }
     RecOp op{};
     op.kind = RecOpKind::BindDescriptorSets;
@@ -4543,7 +5116,7 @@ static VKAPI_ATTR void VKAPI_CALL HookedVkCmdBindVertexBuffers(
                         ? b.rp_vtx_bufs
                         : b.between_gfx_vtx_bufs;
       for (uint32_t i = 0; i < bindingCount; ++i) {
-        if (pBuffers[i] != VK_NULL_HANDLE) vlist.push_back(pBuffers[i]);
+        PushUniqueBuffer(vlist, pBuffers[i]);
       }
     }
     RecOp op{};
@@ -4572,27 +5145,7 @@ static VKAPI_ATTR void VKAPI_CALL HookedVkCmdPushConstants(
   auto& b = t_vk_batcher;
   b.EnsureIdleOrSameCmd(cmd);
   if (b.state != VkCmdBatcher::State::Idle) {
-    const bool has_comp = (stageFlags & VK_SHADER_STAGE_COMPUTE_BIT) != 0;
-    const bool has_gfx = (stageFlags & VK_SHADER_STAGE_ALL_GRAPHICS) != 0;
-    if (has_comp && !has_gfx) {
-      RecOp op{};
-      op.kind = RecOpKind::PushConstants;
-      op.h0 = reinterpret_cast<uint64_t>(layout);
-      op.u0 = static_cast<uint32_t>(stageFlags);
-      op.u1 = offset;
-      op.u2 = size;
-      if (size && pValues) {
-        op.off0 = b.AllocArena(pValues, size);
-      }
-      if (b.state == VkCmdBatcher::State::InRenderPass) {
-        b.pending_compute_ops.push_back(op);
-      } else {
-        b.between_ops.push_back(op);
-        b.between_has_compute_or_img = true;
-      }
-      return;
-    }
-    if (has_comp) {
+    if ((stageFlags & VK_SHADER_STAGE_COMPUTE_BIT) != 0) {
       if (b.state == VkCmdBatcher::State::AfterRenderPass) {
         g_vk_prof.brk_disp.fetch_add(1, std::memory_order_relaxed);
       }
@@ -4784,7 +5337,7 @@ static VKAPI_ATTR void VKAPI_CALL HookedVkCmdDrawIndexed(
       const uint64_t lo = static_cast<uint64_t>(b.cur_idx_offset) +
                           static_cast<uint64_t>(firstIndex) * b.cur_idx_stride;
       const uint64_t hi = lo + static_cast<uint64_t>(indexCount) * b.cur_idx_stride;
-      b.rp_idx_reads.push_back({b.cur_idx_buf, lo, hi});
+      AddMergedBufRange(b.rp_idx_reads, b.cur_idx_buf, lo, hi, 0);
     }
     RecOp op{};
     op.kind = RecOpKind::DrawIndexed;
@@ -4810,23 +5363,6 @@ static VKAPI_ATTR void VKAPI_CALL HookedVkCmdDispatch(
     uint32_t groupCountY,
     uint32_t groupCountZ) {
   auto& b = t_vk_batcher;
-  b.EnsureIdleOrSameCmd(cmd);
-  if (b.state == VkCmdBatcher::State::AfterRenderPass &&
-      !b.between_compute_touches_fb &&
-      !b.fb_meta.unknown &&
-      !b.rp_sampled_unknown &&
-      b.arena.size() < VkCmdBatcher::kMaxArenaBytes) {
-    RecOp op{};
-    op.kind = RecOpKind::Dispatch;
-    op.u0 = groupCountX;
-    op.u1 = groupCountY;
-    op.u2 = groupCountZ;
-    b.between_ops.push_back(op);
-    b.between_has_compute_or_img = true;
-    b.between_has_dispatch = true;
-    ++b.between_unpaired_dispatches;
-    return;
-  }
   if (b.state != VkCmdBatcher::State::Idle) {
     if (b.state == VkCmdBatcher::State::AfterRenderPass) {
       g_vk_prof.brk_disp.fetch_add(1, std::memory_order_relaxed);
@@ -4847,13 +5383,23 @@ static VKAPI_ATTR void VKAPI_CALL HookedVkCmdCopyBuffer(
     uint32_t regionCount,
     const VkBufferCopy* pRegions) {
   g_vk_prof.raw_copy_bufs.fetch_add(1, std::memory_order_relaxed);
+  if (g_vk_batcher_disabled.load(std::memory_order_relaxed)) {
+    g_vk_prof.batcher_skipped.fetch_add(1, std::memory_order_relaxed);
+    g_vk_prof.copy_bufs.fetch_add(1, std::memory_order_relaxed);
+    if (pRegions) {
+      uint64_t bytes = 0;
+      for (uint32_t i = 0; i < regionCount; ++i) bytes += pRegions[i].size;
+      g_vk_prof.copy_buf_bytes.fetch_add(bytes, std::memory_order_relaxed);
+    }
+    g_vk_prof.real_cmd_copy_buf(cmd, srcBuffer, dstBuffer, regionCount, pRegions);
+    return;
+  }
   auto& b = t_vk_batcher;
   b.EnsureIdleOrSameCmd(cmd);
   if (b.state == VkCmdBatcher::State::AfterRenderPass) {
     bool safe_to_hoist = (regionCount > 0 && pRegions != nullptr && srcBuffer != dstBuffer &&
-                          b.arena.size() < VkCmdBatcher::kMaxArenaBytes &&
-                          !BufferInVec(b.between_cimg_srcs, dstBuffer) &&
-                          !BufferInVec(b.pre_cimg_srcs, dstBuffer));
+                          !b.cb_copy_dsts_overflow &&
+                          b.arena.size() < VkCmdBatcher::kMaxArenaBytes);
     if (safe_to_hoist) {
       for (VkBuffer vb : b.rp_vtx_bufs) {
         if (vb == dstBuffer) {
@@ -4873,7 +5419,12 @@ static VKAPI_ATTR void VKAPI_CALL HookedVkCmdCopyBuffer(
         }
         const uint64_t dhi = dlo + sz;
         const uint64_t shi = slo + sz;
-        if (RangesOverlap(b.rp_idx_reads, dstBuffer, dlo, dhi) ||
+        // Reject if dst overlaps ANY earlier CopyBuffer dst anywhere in this command buffer
+        // (prevents SSBO WAR overwrite of dynamic SharedMemory uploaded before RP_1 while Idle),
+        // or overlaps any index read, pre/between copy dst/src, or src overlaps any prior dst.
+        if (RangesOverlap(b.cb_copy_dsts, dstBuffer, dlo, dhi) ||
+            RangesOverlap(b.cb_copy_dsts, srcBuffer, slo, shi) ||
+            RangesOverlap(b.rp_idx_reads, dstBuffer, dlo, dhi) ||
             RangesOverlap(b.pre_copy_dsts, dstBuffer, dlo, dhi) ||
             RangesOverlap(b.pre_copy_srcs, dstBuffer, dlo, dhi) ||
             RangesOverlap(b.between_copy_dsts, dstBuffer, dlo, dhi) ||
@@ -4901,11 +5452,13 @@ static VKAPI_ATTR void VKAPI_CALL HookedVkCmdCopyBuffer(
       return;
     }
     g_vk_prof.brk_ovlp.fetch_add(1, std::memory_order_relaxed);
+    g_vk_prof.batcher_skipped.fetch_add(1, std::memory_order_relaxed);
     b.Flush();
   } else if (b.state != VkCmdBatcher::State::Idle) {
     b.Flush();
   }
 
+  b.RecordCbCopyDst(dstBuffer, regionCount, pRegions);
   g_vk_prof.copy_bufs.fetch_add(1, std::memory_order_relaxed);
   if (pRegions) {
     uint64_t bytes = 0;
@@ -4923,36 +5476,6 @@ static VKAPI_ATTR void VKAPI_CALL HookedVkCmdCopyBufferToImage(
     uint32_t regionCount,
     const VkBufferImageCopy* pRegions) {
   auto& b = t_vk_batcher;
-  b.EnsureIdleOrSameCmd(cmd);
-  if (b.state == VkCmdBatcher::State::AfterRenderPass &&
-      regionCount > 0 && pRegions != nullptr &&
-      dstImage != VK_NULL_HANDLE &&
-      !b.fb_meta.unknown &&
-      !b.rp_sampled_unknown &&
-      !b.between_compute_touches_fb &&
-      b.arena.size() < VkCmdBatcher::kMaxArenaBytes &&
-      !b.fb_meta.contains(dstImage) &&
-      !ImageInVec(b.rp_sampled_images, dstImage) &&
-      !ImageInVec(b.pre_cimg_dsts, dstImage) &&
-      !BufferInVec(b.rp_vtx_bufs, srcBuffer) &&
-      !BufferInRanges(b.rp_idx_reads, srcBuffer)) {
-    AddUniqueImage(b.between_cimg_dsts, dstImage);
-    if (!BufferInVec(b.between_cimg_srcs, srcBuffer)) {
-      b.between_cimg_srcs.push_back(srcBuffer);
-    }
-    RecOp op{};
-    op.kind = RecOpKind::CopyBufferToImage;
-    op.h0 = reinterpret_cast<uint64_t>(srcBuffer);
-    op.h1 = reinterpret_cast<uint64_t>(dstImage);
-    op.u0 = regionCount;
-    op.u1 = static_cast<uint32_t>(dstImageLayout);
-    op.off0 = b.AllocArena(pRegions, sizeof(VkBufferImageCopy) * regionCount);
-    b.between_ops.push_back(op);
-    b.between_has_compute_or_img = true;
-    b.between_has_cimg = true;
-    b.between_unpaired_dispatches = 0;
-    return;
-  }
   if (b.state != VkCmdBatcher::State::Idle) {
     if (b.state == VkCmdBatcher::State::AfterRenderPass) {
       g_vk_prof.brk_cimg.fetch_add(1, std::memory_order_relaxed);
@@ -5129,18 +5652,16 @@ static VKAPI_ATTR void VKAPI_CALL HookedVkCmdPipelineBarrier(
   }
 
   if (b.state == VkCmdBatcher::State::AfterRenderPass) {
-    constexpr VkAccessFlags kHardWriteMask =
+    constexpr VkAccessFlags kWriteMask =
         VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT |
-        VK_ACCESS_HOST_WRITE_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
-    const VkAccessFlags kBufWriteMask =
-        b.between_has_dispatch ? kHardWriteMask : (kHardWriteMask | VK_ACCESS_SHADER_WRITE_BIT);
-    constexpr VkAccessFlags kImgWriteMask = kHardWriteMask | VK_ACCESS_SHADER_WRITE_BIT;
+        VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_HOST_WRITE_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
 
-    bool can_hoist = (dependencyFlags == 0 && b.arena.size() < VkCmdBatcher::kMaxArenaBytes);
+    bool can_hoist = (dependencyFlags == 0 && imageMemoryBarrierCount == 0 &&
+                      b.arena.size() < VkCmdBatcher::kMaxArenaBytes);
     if (can_hoist && memoryBarrierCount && pMemoryBarriers) {
       for (uint32_t i = 0; i < memoryBarrierCount; ++i) {
         if (pMemoryBarriers[i].pNext != nullptr ||
-            (pMemoryBarriers[i].srcAccessMask & kBufWriteMask) != 0) {
+            (pMemoryBarriers[i].srcAccessMask & kWriteMask) != 0) {
           can_hoist = false;
           break;
         }
@@ -5151,31 +5672,9 @@ static VKAPI_ATTR void VKAPI_CALL HookedVkCmdPipelineBarrier(
         const auto& bb = pBufferMemoryBarriers[i];
         if (bb.pNext != nullptr ||
             bb.srcQueueFamilyIndex != bb.dstQueueFamilyIndex ||
-            (bb.srcAccessMask & kBufWriteMask) != 0) {
+            (bb.srcAccessMask & kWriteMask) != 0) {
           can_hoist = false;
           break;
-        }
-      }
-    }
-    if (can_hoist && imageMemoryBarrierCount > 0) {
-      if (!pImageMemoryBarriers || b.fb_meta.unknown || b.rp_sampled_unknown ||
-          b.between_compute_touches_fb) {
-        can_hoist = false;
-      } else {
-        for (uint32_t i = 0; i < imageMemoryBarrierCount; ++i) {
-          const auto& ib = pImageMemoryBarriers[i];
-          if (ib.pNext != nullptr ||
-              ib.srcQueueFamilyIndex != ib.dstQueueFamilyIndex ||
-              ib.image == VK_NULL_HANDLE ||
-              IsForbiddenHoistImageLayout(ib.oldLayout) ||
-              IsForbiddenHoistImageLayout(ib.newLayout) ||
-              (ib.srcAccessMask & kImgWriteMask) != 0 ||
-              b.fb_meta.contains(ib.image) ||
-              ImageInVec(b.rp_sampled_images, ib.image) ||
-              ImageInVec(b.pre_cimg_dsts, ib.image)) {
-            can_hoist = false;
-            break;
-          }
         }
       }
     }
@@ -5187,19 +5686,13 @@ static VKAPI_ATTR void VKAPI_CALL HookedVkCmdPipelineBarrier(
       op.u2 = static_cast<uint32_t>(dependencyFlags);
       op.h0 = static_cast<uint64_t>(memoryBarrierCount) |
               (static_cast<uint64_t>(bufferMemoryBarrierCount) << 32);
-      op.h1 = static_cast<uint64_t>(imageMemoryBarrierCount);
+      op.h1 = 0;
       if (memoryBarrierCount && pMemoryBarriers) {
         op.off0 = b.AllocArena(pMemoryBarriers, sizeof(VkMemoryBarrier) * memoryBarrierCount);
       }
       if (bufferMemoryBarrierCount && pBufferMemoryBarriers) {
         op.off1 = b.AllocArena(pBufferMemoryBarriers,
                                sizeof(VkBufferMemoryBarrier) * bufferMemoryBarrierCount);
-      }
-      if (imageMemoryBarrierCount && pImageMemoryBarriers) {
-        op.off2 = b.AllocArena(pImageMemoryBarriers,
-                               sizeof(VkImageMemoryBarrier) * imageMemoryBarrierCount);
-        b.between_has_compute_or_img = true;
-        b.between_has_img_bar = true;
       }
       b.between_ops.push_back(op);
       return;
@@ -5218,54 +5711,6 @@ static VKAPI_ATTR void VKAPI_CALL HookedVkCmdPipelineBarrier(
                              pBufferMemoryBarriers, imageMemoryBarrierCount, pImageMemoryBarriers);
 }
 
-static VKAPI_ATTR VkResult VKAPI_CALL HookedVkAllocateDescriptorSets(
-    VkDevice device,
-    const VkDescriptorSetAllocateInfo* pAllocateInfo,
-    VkDescriptorSet* pDescriptorSets) {
-  VkResult res = g_vk_prof.real_alloc_dsets(device, pAllocateInfo, pDescriptorSets);
-  if (res == VK_SUCCESS && pAllocateInfo && pDescriptorSets && pAllocateInfo->descriptorSetCount > 0) {
-    std::lock_guard<std::mutex> lk(g_dset_mutex);
-    auto& pool_vec = g_dpool_to_dsets[pAllocateInfo->descriptorPool];
-    for (uint32_t i = 0; i < pAllocateInfo->descriptorSetCount; ++i) {
-      if (pDescriptorSets[i] != VK_NULL_HANDLE) {
-        g_dset_to_imgs[pDescriptorSets[i]] = DsetImgMeta{};
-        pool_vec.push_back(pDescriptorSets[i]);
-      }
-    }
-  }
-  return res;
-}
-
-static VKAPI_ATTR VkResult VKAPI_CALL HookedVkResetDescriptorPool(
-    VkDevice device,
-    VkDescriptorPool descriptorPool,
-    VkDescriptorPoolResetFlags flags) {
-  if (descriptorPool != VK_NULL_HANDLE) {
-    std::lock_guard<std::mutex> lk(g_dset_mutex);
-    auto it = g_dpool_to_dsets.find(descriptorPool);
-    if (it != g_dpool_to_dsets.end()) {
-      for (VkDescriptorSet ds : it->second) g_dset_to_imgs.erase(ds);
-      it->second.clear();
-    }
-  }
-  return g_vk_prof.real_reset_dpool(device, descriptorPool, flags);
-}
-
-static VKAPI_ATTR void VKAPI_CALL HookedVkDestroyDescriptorPool(
-    VkDevice device,
-    VkDescriptorPool descriptorPool,
-    const VkAllocationCallbacks* pAllocator) {
-  if (descriptorPool != VK_NULL_HANDLE) {
-    std::lock_guard<std::mutex> lk(g_dset_mutex);
-    auto it = g_dpool_to_dsets.find(descriptorPool);
-    if (it != g_dpool_to_dsets.end()) {
-      for (VkDescriptorSet ds : it->second) g_dset_to_imgs.erase(ds);
-      g_dpool_to_dsets.erase(it);
-    }
-  }
-  g_vk_prof.real_destroy_dpool(device, descriptorPool, pAllocator);
-}
-
 static VKAPI_ATTR void VKAPI_CALL HookedVkUpdateDescriptorSets(
     VkDevice device,
     uint32_t descriptorWriteCount,
@@ -5273,102 +5718,8 @@ static VKAPI_ATTR void VKAPI_CALL HookedVkUpdateDescriptorSets(
     uint32_t descriptorCopyCount,
     const VkCopyDescriptorSet* pDescriptorCopies) {
   g_vk_prof.dsets.fetch_add(descriptorWriteCount + descriptorCopyCount, std::memory_order_relaxed);
-  // Resolve VkImageView -> VkImage BEFORE locking g_dset_mutex (strict lock ordering).
-  struct ResolvedImgWrite {
-    VkDescriptorSet dst;
-    VkImage img;
-    bool unknown;
-  };
-  ResolvedImgWrite stack_buf[64];
-  std::vector<ResolvedImgWrite> heap_buf;
-  size_t resolved_cnt = 0;
-  auto push_resolved = [&](VkDescriptorSet dst, VkImage img, bool unk) {
-    if (resolved_cnt < 64u && heap_buf.empty()) {
-      stack_buf[resolved_cnt++] = {dst, img, unk};
-    } else {
-      if (heap_buf.empty()) heap_buf.assign(stack_buf, stack_buf + resolved_cnt);
-      heap_buf.push_back({dst, img, unk});
-      ++resolved_cnt;
-    }
-  };
-  if (descriptorWriteCount && pDescriptorWrites) {
-    for (uint32_t i = 0; i < descriptorWriteCount; ++i) {
-      const auto& w = pDescriptorWrites[i];
-      if (w.dstSet == VK_NULL_HANDLE) continue;
-      const bool is_img_type =
-          w.descriptorType == VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER ||
-          w.descriptorType == VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE ||
-          w.descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE ||
-          w.descriptorType == VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT;
-      if (is_img_type && w.pImageInfo) {
-        for (uint32_t j = 0; j < w.descriptorCount; ++j) {
-          const VkImageView iv = w.pImageInfo[j].imageView;
-          if (iv != VK_NULL_HANDLE) {
-            const VkImage img = LookupImgView(iv);
-            push_resolved(w.dstSet, img, img == VK_NULL_HANDLE);
-          }
-        }
-      }
-    }
-  }
-  {
-    std::lock_guard<std::mutex> lk(g_dset_mutex);
-    if (descriptorWriteCount && pDescriptorWrites) {
-      for (uint32_t i = 0; i < descriptorWriteCount; ++i) {
-        if (pDescriptorWrites[i].dstSet != VK_NULL_HANDLE) {
-          (void)g_dset_to_imgs[pDescriptorWrites[i].dstSet];
-        }
-      }
-    }
-    const ResolvedImgWrite* arr = heap_buf.empty() ? stack_buf : heap_buf.data();
-    for (size_t i = 0; i < resolved_cnt; ++i) {
-      auto& meta = g_dset_to_imgs[arr[i].dst];
-      if (arr[i].unknown) {
-        meta.unknown = true;
-      } else {
-        meta.add(arr[i].img);
-      }
-    }
-    if (descriptorCopyCount && pDescriptorCopies) {
-      for (uint32_t i = 0; i < descriptorCopyCount; ++i) {
-        const auto& c = pDescriptorCopies[i];
-        if (c.dstSet == VK_NULL_HANDLE) continue;
-        auto& dst_meta = g_dset_to_imgs[c.dstSet];
-        auto it = g_dset_to_imgs.find(c.srcSet);
-        if (it == g_dset_to_imgs.end() || it->second.unknown) {
-          dst_meta.unknown = true;
-        } else {
-          for (uint32_t j = 0; j < it->second.count; ++j) dst_meta.add(it->second.imgs[j]);
-        }
-      }
-    }
-  }
   g_vk_prof.real_update_dsets(device, descriptorWriteCount, pDescriptorWrites,
                               descriptorCopyCount, pDescriptorCopies);
-}
-
-static VKAPI_ATTR VkResult VKAPI_CALL HookedVkCreateImageView(
-    VkDevice device,
-    const VkImageViewCreateInfo* pCreateInfo,
-    const VkAllocationCallbacks* pAllocator,
-    VkImageView* pView) {
-  VkResult res = g_vk_prof.real_create_imgview(device, pCreateInfo, pAllocator, pView);
-  if (res == VK_SUCCESS && pCreateInfo && pView && *pView != VK_NULL_HANDLE) {
-    std::lock_guard<std::mutex> lk(g_imgview_mutex);
-    g_imgview_to_img[*pView] = pCreateInfo->image;
-  }
-  return res;
-}
-
-static VKAPI_ATTR void VKAPI_CALL HookedVkDestroyImageView(
-    VkDevice device,
-    VkImageView imageView,
-    const VkAllocationCallbacks* pAllocator) {
-  if (imageView != VK_NULL_HANDLE) {
-    std::lock_guard<std::mutex> lk(g_imgview_mutex);
-    g_imgview_to_img.erase(imageView);
-  }
-  g_vk_prof.real_destroy_imgview(device, imageView, pAllocator);
 }
 
 static VKAPI_ATTR VkResult VKAPI_CALL HookedVkFlushMappedMemoryRanges(
@@ -5403,44 +5754,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL HookedVkCreateFramebuffer(
     const VkAllocationCallbacks* pAllocator,
     VkFramebuffer* pFramebuffer) {
   g_vk_prof.create_fbs.fetch_add(1, std::memory_order_relaxed);
-  VkResult res = g_vk_prof.real_create_fb(device, pCreateInfo, pAllocator, pFramebuffer);
-  if (res == VK_SUCCESS && pCreateInfo && pFramebuffer && *pFramebuffer != VK_NULL_HANDLE) {
-    FbImgMeta meta{};
-    if (pCreateInfo->attachmentCount > 8u ||
-        (pCreateInfo->attachmentCount > 0u && !pCreateInfo->pAttachments)) {
-      meta.unknown = true;
-    } else {
-      for (uint32_t i = 0; i < pCreateInfo->attachmentCount; ++i) {
-        const VkImage img = LookupImgView(pCreateInfo->pAttachments[i]);
-        if (img == VK_NULL_HANDLE) {
-          meta.unknown = true;
-          break;
-        }
-        bool dup = false;
-        for (uint32_t j = 0; j < meta.count; ++j) {
-          if (meta.imgs[j] == img) {
-            dup = true;
-            break;
-          }
-        }
-        if (!dup) meta.imgs[meta.count++] = img;
-      }
-    }
-    std::lock_guard<std::mutex> lk(g_fb_mutex);
-    g_fb_to_imgs[*pFramebuffer] = meta;
-  }
-  return res;
-}
-
-static VKAPI_ATTR void VKAPI_CALL HookedVkDestroyFramebuffer(
-    VkDevice device,
-    VkFramebuffer framebuffer,
-    const VkAllocationCallbacks* pAllocator) {
-  if (framebuffer != VK_NULL_HANDLE) {
-    std::lock_guard<std::mutex> lk(g_fb_mutex);
-    g_fb_to_imgs.erase(framebuffer);
-  }
-  g_vk_prof.real_destroy_fb(device, framebuffer, pAllocator);
+  return g_vk_prof.real_create_fb(device, pCreateInfo, pAllocator, pFramebuffer);
 }
 
 static VKAPI_ATTR VkResult VKAPI_CALL HookedVkCreateRenderPass(
@@ -5469,6 +5783,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL HookedVkCreateRenderPass(
     }
     std::lock_guard<std::mutex> lk(g_rp_meta_mutex);
     g_rp_meta_map[*pRenderPass] = meta;
+    g_rp_meta_epoch.fetch_add(1, std::memory_order_release);
   }
   return res;
 }
@@ -5501,7 +5816,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL HookedVkQueueSubmit(
     for (uint32_t i = 0; i < submitCount; ++i) cbs += pSubmits[i].commandBufferCount;
     g_vk_prof.submit_cbs.fetch_add(cbs, std::memory_order_relaxed);
   }
-  if (dt > 0) g_vk_prof.submit_ns.fetch_add(static_cast<uint64_t>(dt), std::memory_order_relaxed);
+  if (dt > 0) {
+    g_vk_prof.submit_ns.fetch_add(static_cast<uint64_t>(dt), std::memory_order_relaxed);
+    ProfUpdateMax(g_vk_prof.submit_max_ns, static_cast<uint64_t>(dt));
+  }
   if (res == VK_SUCCESS) {
     if (submitCount != 0) {
       t_gpu_spin.restart();
@@ -5518,7 +5836,40 @@ static VKAPI_ATTR VkResult VKAPI_CALL HookedVkQueuePresentKHR(
     const VkPresentInfoKHR* pPresentInfo) {
   ScopedAndroidTrace trace("Dantes Vulkan present");
   const int64_t t0 = ProfNowNs();
-  VkResult res = g_vk_pipeline_cache.real_queue_present(queue, pPresentInfo);
+  VkResult res = VK_SUCCESS;
+  if (g_vk_present_queue_2 != VK_NULL_HANDLE &&
+      queue == g_vk_gfx_queue_0 &&
+      g_vk_gfx_queue_0_mutex != nullptr) {
+    // Decouple blocking Android BufferQueue presentation from queue[0]->mutex so
+    // GPU Commands's vkQueueSubmit overlaps freely with vkQueuePresentKHR on queue[1].
+    struct QueueMutexUnlockGuard {
+      std::recursive_mutex* m;
+      explicit QueueMutexUnlockGuard(std::recursive_mutex* mtx) noexcept : m(mtx) { m->unlock(); }
+      ~QueueMutexUnlockGuard() noexcept { m->lock(); }
+    } unlock_guard(g_vk_gfx_queue_0_mutex);
+    {
+      std::lock_guard<std::mutex> pres_lk(g_vk_present_queue_2_mutex);
+      res = g_vk_pipeline_cache.real_queue_present(g_vk_present_queue_2, pPresentInfo);
+    }
+    if (res < 0 && res != VK_ERROR_OUT_OF_DATE_KHR && res != VK_ERROR_SURFACE_LOST_KHR) {
+      // Driver rejected multi-queue present (e.g. older Android 13 OEM driver); fall back permanently to q0.
+      __android_log_print(ANDROID_LOG_WARN, "DantesVkQueue",
+                          "vkQueuePresentKHR on queue[1] returned %d; falling back to queue[0]",
+                          static_cast<int>(res));
+      g_vk_present_queue_2 = VK_NULL_HANDLE;
+    } else {
+      g_vk_present_queue_2_presents.fetch_add(1, std::memory_order_relaxed);
+    }
+  } else {
+    res = g_vk_pipeline_cache.real_queue_present(queue, pPresentInfo);
+    g_vk_present_queue_0_presents.fetch_add(1, std::memory_order_relaxed);
+  }
+  if (g_vk_present_queue_2 == VK_NULL_HANDLE &&
+      res < 0 && res != VK_ERROR_OUT_OF_DATE_KHR && res != VK_ERROR_SURFACE_LOST_KHR &&
+      g_vk_pipeline_cache.real_queue_present) {
+    res = g_vk_pipeline_cache.real_queue_present(queue, pPresentInfo);
+    g_vk_present_queue_0_presents.fetch_add(1, std::memory_order_relaxed);
+  }
   const int64_t now_ns = ProfNowNs();
   const int64_t dt = now_ns - t0;
   g_last_vk_present_ns.store(now_ns, std::memory_order_relaxed);
@@ -5635,6 +5986,7 @@ static void InitPersistentVkPipelineCache(rex::ui::GraphicsProvider* provider,
       mutable_fns.field = &hook_fn;                               \
     }
     HOOK_VK_PROF(vkCreateSwapchainKHR, real_create_swapchain, HookedVkCreateSwapchainKHR)
+    HOOK_VK_PROF(vkCreateCommandPool, real_create_cmd_pool, HookedVkCreateCommandPool)
     HOOK_VK_PROF(vkWaitForFences, real_wait_for_fences, HookedVkWaitForFences)
     HOOK_VK_PROF(vkBeginCommandBuffer, real_begin_cb, HookedVkBeginCommandBuffer)
     HOOK_VK_PROF(vkEndCommandBuffer, real_end_cb, HookedVkEndCommandBuffer)
@@ -5666,19 +6018,62 @@ static void InitPersistentVkPipelineCache(rex::ui::GraphicsProvider* provider,
     HOOK_VK_PROF(vkCmdCopyQueryPoolResults, real_cmd_copy_qpool, HookedVkCmdCopyQueryPoolResults)
     HOOK_VK_PROF(vkCmdPipelineBarrier, real_cmd_barrier, HookedVkCmdPipelineBarrier)
     HOOK_VK_PROF(vkUpdateDescriptorSets, real_update_dsets, HookedVkUpdateDescriptorSets)
-    HOOK_VK_PROF(vkAllocateDescriptorSets, real_alloc_dsets, HookedVkAllocateDescriptorSets)
-    HOOK_VK_PROF(vkResetDescriptorPool, real_reset_dpool, HookedVkResetDescriptorPool)
-    HOOK_VK_PROF(vkDestroyDescriptorPool, real_destroy_dpool, HookedVkDestroyDescriptorPool)
     HOOK_VK_PROF(vkFlushMappedMemoryRanges, real_flush_mapped, HookedVkFlushMappedMemoryRanges)
     HOOK_VK_PROF(vkAllocateMemory, real_alloc_mem, HookedVkAllocateMemory)
     HOOK_VK_PROF(vkCreateImage, real_create_image, HookedVkCreateImage)
-    HOOK_VK_PROF(vkCreateImageView, real_create_imgview, HookedVkCreateImageView)
-    HOOK_VK_PROF(vkDestroyImageView, real_destroy_imgview, HookedVkDestroyImageView)
     HOOK_VK_PROF(vkCreateFramebuffer, real_create_fb, HookedVkCreateFramebuffer)
-    HOOK_VK_PROF(vkDestroyFramebuffer, real_destroy_fb, HookedVkDestroyFramebuffer)
     HOOK_VK_PROF(vkCreateRenderPass, real_create_rp, HookedVkCreateRenderPass)
     HOOK_VK_PROF(vkDestroyRenderPass, real_destroy_rp, HookedVkDestroyRenderPass)
 #undef HOOK_VK_PROF
+  }
+  {
+    const char* disable_batcher_env = std::getenv("DANTES_DISABLE_VK_BATCHER");
+    const bool batcher_off = (disable_batcher_env && disable_batcher_env[0] == '1');
+    g_vk_batcher_disabled.store(batcher_off, std::memory_order_release);
+    if (batcher_off) {
+      __android_log_print(ANDROID_LOG_INFO, "DantesVkProf",
+                          "VkCmdBatcher DISABLED (Safe Rendering Mode via DANTES_DISABLE_VK_BATCHER=1)");
+    }
+  }
+  {
+    const auto& dev_props = vk_dev->properties();
+    VkPipelineStageFlags extra_stages = 0;
+    if (dev_props.geometryShader) {
+      extra_stages |= VK_PIPELINE_STAGE_GEOMETRY_SHADER_BIT;
+    }
+    if (dev_props.tessellationShader) {
+      extra_stages |= VK_PIPELINE_STAGE_TESSELLATION_CONTROL_SHADER_BIT |
+                      VK_PIPELINE_STAGE_TESSELLATION_EVALUATION_SHADER_BIT;
+    }
+    g_vk_extra_shader_stages.store(extra_stages, std::memory_order_relaxed);
+
+    static_assert(offsetof(rex::ui::vulkan::VulkanDevice::Queue, mutex) == 0,
+                  "VulkanDevice::Queue::mutex ABI mismatch");
+    const uint32_t gfx_fam = vk_dev->queue_family_graphics_compute();
+    const auto& fams = vk_dev->queue_families();
+    if (g_vk_present_queue_2 != VK_NULL_HANDLE &&
+        vk_dev->device() == g_vk_present_queue_2_device &&
+        gfx_fam == g_vk_present_queue_2_family &&
+        gfx_fam < fams.size() &&
+        !fams[gfx_fam].queues.empty() &&
+        fams[gfx_fam].queues[0] != nullptr &&
+        fams[gfx_fam].queues[0]->queue != VK_NULL_HANDLE &&
+        fams[gfx_fam].queues[0]->queue != g_vk_present_queue_2) {
+      g_vk_gfx_queue_0 = fams[gfx_fam].queues[0]->queue;
+      g_vk_gfx_queue_0_mutex = &fams[gfx_fam].queues[0]->mutex;
+      __android_log_print(ANDROID_LOG_INFO, "DantesVkQueue",
+                          "Dedicated 2nd present queue ACTIVE: family=%u q0=%p -> q1=%p (decoupled from queue[0]->mutex, extra_stages=0x%x)",
+                          gfx_fam, reinterpret_cast<void*>(g_vk_gfx_queue_0),
+                          reinterpret_cast<void*>(g_vk_present_queue_2),
+                          static_cast<unsigned>(extra_stages));
+    } else {
+      g_vk_gfx_queue_0 = VK_NULL_HANDLE;
+      g_vk_gfx_queue_0_mutex = nullptr;
+      __android_log_print(ANDROID_LOG_INFO, "DantesVkQueue",
+                          "Single-queue present fallback active (q1=%p, gfx_fam=%u, q1_fam=%u, extra_stages=0x%x)",
+                          reinterpret_cast<void*>(g_vk_present_queue_2), gfx_fam,
+                          g_vk_present_queue_2_family, static_cast<unsigned>(extra_stages));
+    }
   }
   __android_log_print(ANDROID_LOG_INFO, "DantesVkSwap",
                       "Installed Android VK_SUBOPTIMAL_KHR suppression hooks (present=%d, acquire=%d)",
@@ -5700,8 +6095,11 @@ static void InitPersistentVkPipelineCache(rex::ui::GraphicsProvider* provider,
     return fn;
   };
 
-  // Initialize non-blocking hardware GPU timestamp profiler (vkCmdWriteTimestamp).
-  if (inst_fns.vkGetInstanceProcAddr && vk_inst->instance() != VK_NULL_HANDLE &&
+  // Opt-in diagnostic GPU timestamp profiler (OFF by default: BOTTOM_OF_PIPE timestamps trigger
+  // CP_WAIT_FOR_IDLE GPU pipeline stalls on Mesa Turnip). Enable via DANTES_VK_GPU_TS=1.
+  const char* enable_ts_env = std::getenv("DANTES_VK_GPU_TS");
+  if (enable_ts_env && enable_ts_env[0] == '1' &&
+      inst_fns.vkGetInstanceProcAddr && vk_inst->instance() != VK_NULL_HANDLE &&
       vk_dev->physical_device() != VK_NULL_HANDLE) {
     auto pfn_get_phys_props = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(
         inst_fns.vkGetInstanceProcAddr(vk_inst->instance(), "vkGetPhysicalDeviceProperties"));
@@ -5774,13 +6172,26 @@ static void InitPersistentVkPipelineCache(rex::ui::GraphicsProvider* provider,
     if (!cvar_root.empty()) {
       cache_dir = cvar_root;
     } else {
-      cache_dir = "/data/user/0/com.dantesinferno.game/files/shader_cache";
+      const char* internal_dir = std::getenv("DANTES_INTERNAL_FILES_DIR");
+      std::filesystem::path internal_base =
+          (internal_dir && *internal_dir)
+              ? std::filesystem::path(internal_dir)
+              : std::filesystem::path("/data/user/0/com.dantesinferno.game/files");
+      cache_dir = internal_base / "shader_cache";
     }
   }
   std::error_code ec;
   std::filesystem::create_directories(cache_dir, ec);
 
   const auto& props = vk_dev->properties();
+  dantes::WriteBootDiagnosticLine(fmt::format(
+      "GPU: '{}' vendor=0x{:04x} device=0x{:04x} drv=0x{:08x} api={}.{}.{} "
+      "geom={} nonSolid={} fragAtom={} vtxAtom={} maxSSBO={}MB",
+      props.deviceName, props.vendorID, props.deviceID, props.driverVersion,
+      VK_VERSION_MAJOR(props.apiVersion), VK_VERSION_MINOR(props.apiVersion),
+      VK_VERSION_PATCH(props.apiVersion), int(props.geometryShader), int(props.fillModeNonSolid),
+      int(props.fragmentStoresAndAtomics), int(props.vertexPipelineStoresAndAtomics),
+      unsigned(props.maxStorageBufferRange >> 20)));
   std::string filename = fmt::format("vk_pipeline_cache_{:04x}_{:04x}_{:08x}.bin",
                                      props.vendorID, props.deviceID, props.driverVersion);
   std::filesystem::path cache_path = cache_dir / filename;
@@ -5928,6 +6339,12 @@ void FlushPersistentVkPipelineCache() {
 }
 
 void FlushPersistentVkPipelineCacheAsync() noexcept {
+#if defined(DANTESINFERNO_NATIVE_RENDERER)
+  if (IsXenosHostRenderingDisabled()) {
+    renderer::SavePsoCacheAsync();
+    return;
+  }
+#endif
   if (!g_vk_pipeline_cache.active.load(std::memory_order_acquire)) return;
   const uint64_t created = g_vk_pipeline_cache.pipelines_created.load(std::memory_order_relaxed);
   const uint64_t flushed = g_vk_pipeline_cache.last_flushed_pipelines.load(std::memory_order_relaxed);
@@ -5992,6 +6409,17 @@ uint64_t PresentedFrames() noexcept { return g_vk_presents.load(std::memory_orde
 uint32_t SurfaceErrors() noexcept { return g_vk_errors.load(std::memory_order_relaxed); }
 uint64_t CompiledPipelines() noexcept {
   return g_vk_pipeline_cache.pipelines_created.load(std::memory_order_relaxed);
+}
+
+void SetXenosHostRenderingDisabled(bool disabled) noexcept {
+  g_xenos_host_rendering_disabled.store(disabled, std::memory_order_release);
+  __android_log_print(ANDROID_LOG_INFO, "DantesNative",
+                      "Xenos host Vulkan rendering bypass: %s",
+                      disabled ? "ENABLED (sync-only)" : "DISABLED (full Xenos)");
+}
+
+bool IsXenosHostRenderingDisabled() noexcept {
+  return g_xenos_host_rendering_disabled.load(std::memory_order_relaxed);
 }
 
 void ObserveAudioCallbackEnter() noexcept {
@@ -6088,6 +6516,24 @@ void LogVulkanStageProfile(uint64_t window_frames, int64_t window_ms) noexcept {
   const uint64_t b_end = g_vk_prof.brk_end.exchange(0, std::memory_order_relaxed);
   const uint64_t b_unmeta = g_vk_prof.brk_unmeta.exchange(0, std::memory_order_relaxed);
 
+  const uint64_t sub_max_ns = g_vk_prof.submit_max_ns.exchange(0, std::memory_order_relaxed);
+  const uint64_t cb_max_ns = g_vk_prof.cb_rec_max_ns.exchange(0, std::memory_order_relaxed);
+  const uint64_t q1_pres = g_vk_present_queue_2_presents.exchange(0, std::memory_order_relaxed);
+  const uint64_t q0_pres = g_vk_present_queue_0_presents.exchange(0, std::memory_order_relaxed);
+  const uint64_t rwd = g_vk_openfile_rewinds.load(std::memory_order_relaxed);
+  const uint64_t pool_str = g_vk_cmdpool_transient_stripped.load(std::memory_order_relaxed);
+  const uint64_t shd_hit = g_shadow_hits.exchange(0, std::memory_order_relaxed);
+  const uint64_t shd_miss = g_shadow_misses.exchange(0, std::memory_order_relaxed);
+  const uint64_t b_fl = g_vk_prof.batcher_flushes.exchange(0, std::memory_order_relaxed);
+  const uint64_t b_sk = g_vk_prof.batcher_skipped.exchange(0, std::memory_order_relaxed);
+  const uint64_t b_ho = g_vk_prof.batcher_copies_hoisted.exchange(0, std::memory_order_relaxed);
+  const uint64_t b_mg = g_vk_prof.batcher_copies_merged.exchange(0, std::memory_order_relaxed);
+  const uint64_t b_ov = g_vk_prof.batcher_cb_dst_overflows.exchange(0, std::memory_order_relaxed);
+  const uint64_t cmp_n = g_vk_prof.compile_calls.exchange(0, std::memory_order_relaxed);
+  const uint64_t cmp_ns = g_vk_prof.compile_ns.exchange(0, std::memory_order_relaxed);
+  const uint64_t cmp_max_ns = g_vk_prof.compile_max_ns.exchange(0, std::memory_order_relaxed);
+  const uint64_t cmp_st = g_vk_prof.compile_stalls.exchange(0, std::memory_order_relaxed);
+
   if (window_frames == 0 || window_ms <= 0) return;
   const double inv_f = 1.0 / static_cast<double>(window_frames);
   const double avg_ft = static_cast<double>(window_ms) * inv_f;
@@ -6117,11 +6563,44 @@ void LogVulkanStageProfile(uint64_t window_frames, int64_t window_ms) noexcept {
       b_cimg * inv_f, b_ovlp * inv_f, b_wbar * inv_f, b_end * inv_f, b_unmeta * inv_f,
       static_cast<unsigned long long>(allocs), static_cast<unsigned long long>(c_imgs),
       static_cast<unsigned long long>(c_fbs), static_cast<unsigned long long>(c_rps));
+  __android_log_print(
+      ANDROID_LOG_INFO, "DantesVkProf",
+      "V29 q1=%llu q0=%llu rwd=%llu pool=%llu shd=%llu/%llu bfl=%llu bsk=%llu bho=%llu bmg=%llu bov=%llu "
+      "cmp=%llu(%.1fms max=%.1fms st=%llu) submax=%.1fms cbmax=%.1fms",
+      static_cast<unsigned long long>(q1_pres), static_cast<unsigned long long>(q0_pres),
+      static_cast<unsigned long long>(rwd), static_cast<unsigned long long>(pool_str),
+      static_cast<unsigned long long>(shd_hit), static_cast<unsigned long long>(shd_miss),
+      static_cast<unsigned long long>(b_fl), static_cast<unsigned long long>(b_sk),
+      static_cast<unsigned long long>(b_ho), static_cast<unsigned long long>(b_mg),
+      static_cast<unsigned long long>(b_ov),
+      static_cast<unsigned long long>(cmp_n), cmp_ns * 1e-6, cmp_max_ns * 1e-6,
+      static_cast<unsigned long long>(cmp_st), sub_max_ns * 1e-6, cb_max_ns * 1e-6);
   (void)rbacks; (void)clears; (void)flushes;
 }
 
 void SetAdpfPaused(bool paused) noexcept {
   g_adpf.paused.store(paused, std::memory_order_release);
+}
+
+void NotifyNativeFramePresented() noexcept {
+  static thread_local bool t_native_render_init = false;
+  if (!t_native_render_init) {
+    t_native_render_init = true;
+    const pid_t tid = gettid();
+    setpriority(PRIO_PROCESS, 0, -8);
+    int aff_res = -1;
+    if (sysconf(_SC_NPROCESSORS_CONF) >= 8) {
+      cpu_set_t cpuset;
+      CPU_ZERO(&cpuset);
+      for (int cpu = 4; cpu <= 7; ++cpu) CPU_SET(cpu, &cpuset);
+      aff_res = sched_setaffinity(tid, sizeof(cpuset), &cpuset);
+    }
+    RegisterAdpfCriticalThread(tid, "DanteRender");
+    __android_log_print(ANDROID_LOG_INFO, "ThreadPriority",
+                        "Elevated native renderer thread 'DanteRender' (tid %d): nice -8 big_prime_aff=%d + ADPF",
+                        static_cast<int>(tid), aff_res);
+  }
+  AdpfOnFramePresented();
 }
 
 void SignalSdlMainLoop() noexcept {
@@ -6154,7 +6633,8 @@ void SetAndroidSurfaceAttached(bool attached) {
     win = g_active_window;
     pres = g_active_presenter;
   }
-  if (!win || !pres) {
+  const bool native_renderer = IsXenosHostRenderingDisabled();
+  if (!win || (!pres && !native_renderer)) {
     std::lock_guard<std::mutex> lk(g_surface_lifecycle_mutex);
     g_surface_attached.store(false, std::memory_order_release);
     g_surface_detach_requested.store(false, std::memory_order_release);
@@ -6171,14 +6651,21 @@ void SetAndroidSurfaceAttached(bool attached) {
       g_surface_lifecycle_cv.notify_all();
     } else {
       g_surface_reattach_requested.store(false, std::memory_order_release);
-      win->RequestPaint();
+      if (!native_renderer) win->RequestPaint();
     }
     return;
   }
 
   if (!attached) {
     g_present_tracking.store(false, std::memory_order_release);
-    win->SetPresenter(nullptr);
+#if defined(DANTESINFERNO_NATIVE_RENDERER)
+    if (native_renderer) {
+      renderer::SuspendSurface();
+    } else
+#endif
+    {
+      win->SetPresenter(nullptr);
+    }
     {
       std::lock_guard<std::mutex> lk(g_surface_lifecycle_mutex);
       g_surface_attached.store(false, std::memory_order_release);
@@ -6186,10 +6673,18 @@ void SetAndroidSurfaceAttached(bool attached) {
       g_surface_lifecycle_cv.notify_all();
     }
     __android_log_print(ANDROID_LOG_INFO, "DantesLifecycle",
-                        "Detached VulkanPresenter surface cleanly for background/surfaceDestroyed");
+                        "Detached %s surface cleanly for background/surfaceDestroyed",
+                        native_renderer ? "DiligentCore" : "VulkanPresenter");
   } else {
-    win->SetPresenter(pres);
-    win->RequestPaint();
+#if defined(DANTESINFERNO_NATIVE_RENDERER)
+    if (native_renderer) {
+      renderer::ResumeSurface();
+    } else
+#endif
+    {
+      win->SetPresenter(pres);
+      win->RequestPaint();
+    }
     {
       std::lock_guard<std::mutex> lk(g_surface_lifecycle_mutex);
       g_surface_attached.store(true, std::memory_order_release);
@@ -6198,7 +6693,8 @@ void SetAndroidSurfaceAttached(bool attached) {
     }
     g_present_tracking.store(true, std::memory_order_release);
     __android_log_print(ANDROID_LOG_INFO, "DantesLifecycle",
-                        "Reattached VulkanPresenter surface cleanly on foreground/surfaceReady");
+                        "Reattached %s surface cleanly on foreground/surfaceReady",
+                        native_renderer ? "DiligentCore" : "VulkanPresenter");
   }
 }
 
@@ -6322,10 +6818,9 @@ void FastGuestFenceSpinWaitFixed(uint32_t tracker_addr, uint32_t wait_state) noe
     t_observed_progress = seen;
     return;
   }
-  const int64_t t0 = ProfNowNs();
-  WaitGpuProgressFutex(seen, t_spin <= 14u ? 250000LL : 1500000LL);
-  const int64_t dt = ProfNowNs() - t0;
-  if (dt > 0) g_prof_gfence_ns.fetch_add(static_cast<uint64_t>(dt), std::memory_order_relaxed);
+  uint64_t slept_ns = 0;
+  WaitGpuProgressFutex(seen, t_spin <= 16u ? 200000LL : 500000LL, &slept_ns);
+  if (slept_ns > 0) g_prof_gfence_ns.fetch_add(slept_ns, std::memory_order_relaxed);
   t_observed_progress = g_gpu_progress_futex.load(std::memory_order_acquire);
 }
 
@@ -7397,8 +7892,22 @@ bool ReXApp::ConstructRuntime(const PathConfig& paths) {
     std::replace(host_tail.begin(), host_tail.end(), '\\', '/');
     auto xex_host = paths.game_data_root / host_tail;
     if (!std::filesystem::is_regular_file(xex_host)) {
+#if defined(__ANDROID__)
+      // Case-insensitive match (e.g. DEFAULT.XEX / Default.xex on case-sensitive Linux/Android FS).
+      auto ci_xex = dantes::FindDefaultXex(paths.game_data_root);
+      if (!ci_xex.empty()) {
+        xex_host = ci_xex;
+        xex_image = std::string("game:\\") + ci_xex.filename().string();
+        dantes::WriteBootDiagnosticLine("Matched case-insensitive XEX: " + xex_host.string());
+      }
+#endif
+    }
+    if (!std::filesystem::is_regular_file(xex_host)) {
       auto msg = fmt::format("Entrypoint XEX not found: {}", xex_host.string());
       REXLOG_ERROR("{}", msg);
+#if defined(__ANDROID__)
+      dantes::SetLastBootError(msg);
+#endif
       rex::ShowSimpleMessageBox(rex::SimpleMessageBoxType::Error, msg);
       return false;
     }
@@ -7492,7 +8001,15 @@ bool ReXApp::SetupPresentation() {
   if (config_.graphics) {
     X_STATUS status = config_.graphics->SetupPresentation(&app_context());
     if (XFAILED(status)) {
+      auto msg = fmt::format(
+          "Vulkan GPU initialization failed (status 0x{:08X}). Your GPU driver may lack a required "
+          "Vulkan feature or Turnip driver is incompatible — try switching GPU driver or enabling "
+          "Safe Compatibility Mode in Settings.",
+          static_cast<uint32_t>(status));
       REXLOG_ERROR("Graphics presentation setup failed: {:08X}", status);
+#if defined(__ANDROID__)
+      dantes::SetLastBootError(msg);
+#endif
       return false;
     }
 #if defined(__ANDROID__)
@@ -7534,7 +8051,12 @@ bool ReXApp::SetupPresentation() {
   window_->Open();
 
   auto* graphics_system = config_.graphics.get();
-  if (graphics_system && graphics_system->presenter()) {
+#if defined(DANTESINFERNO_NATIVE_RENDERER)
+  const bool native_dante_renderer = (rex::cvar::Query<std::string>("renderer") == "dante");
+#else
+  const bool native_dante_renderer = false;
+#endif
+  if (graphics_system && graphics_system->presenter() && !native_dante_renderer) {
     // SDK mode: the emulated-Xenos presenter drives the overlays.
     auto* presenter = graphics_system->presenter();
     auto* provider = graphics_system->provider();
@@ -7551,6 +8073,18 @@ bool ReXApp::SetupPresentation() {
       std::lock_guard<std::mutex> lk(g_surface_lifecycle_mutex);
       g_active_window = window_.get();
       g_active_presenter = presenter;
+      g_surface_attached.store(true, std::memory_order_release);
+    }
+#endif
+  } else if (native_dante_renderer) {
+    // Native DiligentCore renderer owns the Android ANativeWindow exclusively:
+    // never attach Xenos's VulkanPresenter to window_, avoiding VK_ERROR_NATIVE_WINDOW_IN_USE_KHR.
+    window_->SetPresenter(nullptr);
+#if defined(__ANDROID__)
+    {
+      std::lock_guard<std::mutex> lk(g_surface_lifecycle_mutex);
+      g_active_window = window_.get();
+      g_active_presenter = nullptr;
       g_surface_attached.store(true, std::memory_order_release);
     }
 #endif

@@ -1,0 +1,519 @@
+diff --git a/Graphics/GraphicsEngineVulkan/include/SwapChainVkImpl.hpp b/Graphics/GraphicsEngineVulkan/include/SwapChainVkImpl.hpp
+index 3e7ae1b..840ac8c 100644
+--- a/Graphics/GraphicsEngineVulkan/include/SwapChainVkImpl.hpp
++++ b/Graphics/GraphicsEngineVulkan/include/SwapChainVkImpl.hpp
+@@ -76,6 +76,10 @@ public:
+     /// Implementation of ISwapChain::GetCurrentBackBufferRTV() in Vulkan backend.
+     virtual ITextureViewVk* DILIGENT_CALL_TYPE GetCurrentBackBufferRTV() override final
+     {
++#if PLATFORM_ANDROID
++        if (m_PresentFailed || (m_AcquireDeferred && !AcquireDeferredImage()))
++            return nullptr;
++#endif
+         VERIFY_EXPR(m_BackBufferIndex < m_SwapChainDesc.BufferCount);
+         return m_pBackBufferRTV[m_BackBufferIndex];
+     }
+@@ -108,6 +112,14 @@ private:
+     // starts reporting incorrect dimensions after few rotations.
+     VkExtent2D m_SurfaceIdentityExtent = {};
+ 
++    // Only used by the Android primary, depthless off-screen renderer.
++    bool AcquireDeferredImage();
++    bool m_AcquireDeferred = false;
++    struct AndroidPresent;
++    std::unique_ptr<AndroidPresent> m_PresentThread;
++    bool m_PresentThreadUnavailable = false;
++    bool m_PresentFailed = false;
++
+     // Keep track of current surface transform to detect orientation changes.
+     VkSurfaceTransformFlagBitsKHR m_CurrentSurfaceTransform = VK_SURFACE_TRANSFORM_FLAG_BITS_MAX_ENUM_KHR;
+ #endif
+@@ -125,7 +137,7 @@ private:
+     Uint32   m_SemaphoreIndex  = 0;
+     uint32_t m_BackBufferIndex = 0;
+     bool     m_IsMinimized     = false;
+-    bool     m_VSyncEnabled    = true;
++    bool     m_VSyncEnabled    = false;
+     bool     m_ImageAcquired   = false;
+     Uint32   m_FrameIndex      = 1;
+ };
+diff --git a/Graphics/GraphicsEngineVulkan/src/SwapChainVkImpl.cpp b/Graphics/GraphicsEngineVulkan/src/SwapChainVkImpl.cpp
+index 661db63..07762af 100644
+--- a/Graphics/GraphicsEngineVulkan/src/SwapChainVkImpl.cpp
++++ b/Graphics/GraphicsEngineVulkan/src/SwapChainVkImpl.cpp
+@@ -33,10 +33,164 @@
+ #include "VulkanTypeConversions.hpp"
+ #include "EngineMemory.h"
+ #include "GraphicsAccessories.hpp"
++#if PLATFORM_ANDROID
++#    include <android/log.h>
++#    include <chrono>
++#    include <condition_variable>
++#    include <mutex>
++#    include <thread>
++#endif
+ 
+ namespace Diligent
+ {
+ 
++#if PLATFORM_ANDROID
++namespace
++{
++using PresentClock = std::chrono::steady_clock;
++struct PresentCosts
++{
++    uint64_t fence = 0, acquire = 0, submit = 0, queue = 0, retire = 0;
++    unsigned frames = 0, deferred = 0, failures = 0;
++    unsigned suboptimal = 0, threaded = 0, blocked = 0, presentErrors = 0;
++    uint64_t driver = 0, join = 0, maxJoin = 0;
++    static uint64_t Elapsed(PresentClock::time_point start)
++    {
++        return std::chrono::duration_cast<std::chrono::nanoseconds>(PresentClock::now() - start).count();
++    }
++    void Report()
++    {
++        if (++frames < 300) return;
++        const double ms = 1.e-6 / frames;
++        __android_log_print(ANDROID_LOG_INFO, "DantesNative",
++            "WSI n=%u late=%u failed=%u ms/f[fence=%.3f acquire=%.3f submit=%.3f queue=%.3f retire=%.3f] "
++            "async=%u subopt=%u blocked=%u errors=%u driver=%.3f wait=%.3f maxWait=%.3f",
++            frames, deferred, failures, fence * ms, acquire * ms, submit * ms, queue * ms, retire * ms,
++            threaded, suboptimal, blocked, presentErrors, driver * ms, join * ms, maxJoin * 1.e-6);
++        *this = {};
++    }
++};
++thread_local PresentCosts g_PresentCosts;
++
++// Android can present an IDENTITY surface successfully while reporting the
++// display rotation as SUBOPTIMAL. Apply exactly the same rule before deciding
++// whether the next acquisition may be deferred, including on the worker path.
++VkResult AndroidPresentResult(VkResult result, bool identity)
++{
++    if (result == VK_SUBOPTIMAL_KHR && identity)
++    {
++        ++g_PresentCosts.suboptimal;
++        return VK_SUCCESS;
++    }
++    if (result != VK_SUCCESS) ++g_PresentCosts.presentErrors;
++    return result;
++}
++
++// Single swapchain. Never mask a fatal result with an untouched pResults slot.
++VkResult CombinePresentResults(VkResult overall, VkResult perImage)
++{
++    if (overall < 0) return overall;
++    if (perImage != VK_SUCCESS) return perImage;
++    return overall;
++}
++} // namespace
++
++// Only vkQueuePresentKHR runs off the render thread. The immediate context,
++// image acquisition, fence order and swapchain lifetime remain on its owner.
++// Exactly one job fits. Drain before acquiring another image or retiring any
++// swapchain object. The job holds values, never pointers into the caller's stack.
++struct SwapChainVkImpl::AndroidPresent
++{
++    struct Job
++    {
++        RenderDeviceVkImpl* device;
++        Uint32              queue;
++        VkSwapchainKHR      chain;
++        Uint32              image;
++        VkSemaphore         semaphore;
++    };
++    std::mutex mutex;
++    std::condition_variable changed;
++    Job job{};
++    bool busy = false;
++    bool stop = false;
++    bool pending = false; // producer thread only
++    VkResult result = VK_SUCCESS;
++    uint64_t duration = 0;
++    std::thread thread;
++
++    AndroidPresent() : thread{[this] { Run(); }} {}
++    ~AndroidPresent()
++    {
++        Drain();
++        {
++            std::lock_guard<std::mutex> lock{mutex};
++            stop = true;
++        }
++        changed.notify_one();
++        thread.join();
++    }
++
++    void Submit(const Job& next)
++    {
++        VERIFY_EXPR(!pending);
++        {
++            std::lock_guard<std::mutex> lock{mutex};
++            job = next;
++            busy = pending = true;
++        }
++        changed.notify_one();
++    }
++
++    VkResult Drain()
++    {
++        if (!pending) return VK_SUCCESS;
++        const auto start = PresentClock::now();
++        std::unique_lock<std::mutex> lock{mutex};
++        changed.wait(lock, [this] { return !busy; });
++        pending = false;
++        const auto elapsed = PresentCosts::Elapsed(start);
++        ++g_PresentCosts.threaded;
++        g_PresentCosts.driver += duration;
++        g_PresentCosts.join += elapsed;
++        g_PresentCosts.maxJoin = std::max(g_PresentCosts.maxJoin, elapsed);
++        return AndroidPresentResult(result, true);
++    }
++
++    void Run()
++    {
++        std::unique_lock<std::mutex> lock{mutex};
++        for (;;)
++        {
++            changed.wait(lock, [this] { return busy || stop; });
++            if (stop) return;
++            const Job current = job;
++            lock.unlock();
++            VkResult perImage = VK_SUCCESS;
++            VkPresentInfoKHR info{};
++            info.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
++            info.waitSemaphoreCount = 1;
++            info.pWaitSemaphores = &current.semaphore;
++            info.swapchainCount = 1;
++            info.pSwapchains = &current.chain;
++            info.pImageIndices = &current.image;
++            info.pResults = &perImage;
++            const auto start = PresentClock::now();
++            VkResult overall = VK_SUCCESS;
++            current.device->LockCmdQueueAndRun(SoftwareQueueIndex{current.queue}, [&](ICommandQueueVk* q) {
++                overall = q->Present(info);
++            });
++            const auto elapsed = PresentCosts::Elapsed(start);
++            lock.lock();
++            duration = elapsed;
++            result = CombinePresentResults(overall, perImage);
++            busy = false;
++            changed.notify_one();
++        }
++    }
++};
++#endif
++
+ SwapChainVkImpl::SwapChainVkImpl(IReferenceCounters*  pRefCounters,
+                                  const SwapChainDesc& SCDesc,
+                                  RenderDeviceVkImpl*  pRenderDeviceVk,
+@@ -390,6 +544,12 @@ void SwapChainVkImpl::CreateVulkanSwapChain()
+         }
+ #undef PRESENT_MODE_CASE
+         LOG_INFO_MESSAGE("Using ", PresentModeName, " swap chain present mode");
++#if PLATFORM_ANDROID
++        __android_log_print(ANDROID_LOG_INFO, "DantesNative",
++                            "SwapChainVkImpl: presentMode=%s vsync=%d availModes=%zu dynRender=%d",
++                            PresentModeName, int(m_VSyncEnabled), presentModes.size(),
++                            int(pRenderDeviceVk->GetLogicalDevice().GetEnabledExtFeatures().DynamicRendering.dynamicRendering != VK_FALSE));
++#endif
+     }
+ 
+     // Determine the number of VkImage's to use in the swap chain.
+@@ -621,7 +781,13 @@ void SwapChainVkImpl::ThrottleFrameSubmission()
+ {
+     if (m_FrameIndex > m_SwapChainDesc.BufferCount)
+     {
++#if PLATFORM_ANDROID
++        const auto start = PresentClock::now();
++#endif
+         m_FrameCompleteFence->Wait(m_FrameIndex - m_SwapChainDesc.BufferCount);
++#if PLATFORM_ANDROID
++        g_PresentCosts.fence += PresentCosts::Elapsed(start);
++#endif
+     }
+ }
+ 
+@@ -640,11 +806,22 @@ VkResult SwapChainVkImpl::AcquireNextImage(DeviceContextVkImpl* pDeviceCtxVk)
+     // vkAcquireNextImageKHR requires that the semaphore is not in use, so we must wait
+     // for the frame (FrameIndex - BufferCount) to complete.
+     // This also ensures that there are no more than BufferCount frames in flight at any time.
++#if PLATFORM_ANDROID
++    // A deferred frame already waited before the CPU started recording it.
++    const bool throttled = m_AcquireDeferred;
++    m_AcquireDeferred = false; // first-use clear below also asks for the RTV
++    if (!throttled) ThrottleFrameSubmission();
++    const auto acquireStart = PresentClock::now();
++#else
+     ThrottleFrameSubmission();
++#endif
+ 
+     RefCntAutoPtr<ManagedSemaphore>& ImageAcquiredSemaphore = m_ImageAcquiredSemaphores[m_SemaphoreIndex];
+ 
+     VkResult res    = vkAcquireNextImageKHR(LogicalDevice.GetVkDevice(), m_VkSwapChain, UINT64_MAX, ImageAcquiredSemaphore->Get(), VK_NULL_HANDLE, &m_BackBufferIndex);
++#if PLATFORM_ANDROID
++    g_PresentCosts.acquire += PresentCosts::Elapsed(acquireStart);
++#endif
+     m_ImageAcquired = (res == VK_SUCCESS || res == VK_SUBOPTIMAL_KHR);
+ #if PLATFORM_APPLE
+     if (res == VK_SUBOPTIMAL_KHR)
+@@ -676,6 +853,47 @@ VkResult SwapChainVkImpl::AcquireNextImage(DeviceContextVkImpl* pDeviceCtxVk)
+     return res;
+ }
+ 
++#if PLATFORM_ANDROID
++bool SwapChainVkImpl::AcquireDeferredImage()
++{
++    RefCntAutoPtr<IDeviceContext> context = m_wpDeviceContext.Lock();
++    if (!context || m_IsMinimized || !m_VkSwapChain) return false;
++    auto* immediate = context.RawPtr<DeviceContextVkImpl>();
++    ++g_PresentCosts.deferred;
++    VkResult res = m_PresentThread ? m_PresentThread->Drain() : VK_SUCCESS;
++    if (res == VK_SUCCESS)
++        res = AcquireNextImage(immediate);
++    else
++    {
++        // A failed presentation invalidates the semaphore reuse assumptions.
++        // Recover on the owner thread and stay synchronous for this surface.
++        m_PresentThread.reset();
++        m_PresentThreadUnavailable = true;
++        __android_log_print(ANDROID_LOG_WARN, "DantesNative", "Async present failed: %d", int(res));
++        if (res != VK_ERROR_OUT_OF_DATE_KHR && res != VK_ERROR_SURFACE_LOST_KHR)
++        {
++            ++g_PresentCosts.failures;
++            m_PresentFailed = true;
++            return false;
++        }
++    }
++    if (res == VK_ERROR_OUT_OF_DATE_KHR || res == VK_ERROR_SURFACE_LOST_KHR)
++    {
++        // Preserve the regular resize path, including semaphore retirement.
++        RecreateVulkanSwapchain(immediate);
++        m_SemaphoreIndex = 0;
++        res = AcquireNextImage(immediate);
++    }
++    if (m_ImageAcquired) return true; // includes SUBOPTIMAL with identity transform
++
++    // Never expose the previously presented image on a failed acquisition.
++    if (++g_PresentCosts.failures == 1)
++        __android_log_print(ANDROID_LOG_WARN, "DantesNative", "Deferred acquire failed: %d", int(res));
++    m_AcquireDeferred = true;
++    return false;
++}
++#endif
++
+ void SwapChainVkImpl::Present(Uint32 SyncInterval)
+ {
+     if (SyncInterval != 0 && SyncInterval != 1)
+@@ -691,7 +909,9 @@ void SwapChainVkImpl::Present(Uint32 SyncInterval)
+     DeviceContextVkImpl* pImmediateCtxVk = pDeviceContext.RawPtr<DeviceContextVkImpl>();
+     RenderDeviceVkImpl*  pDeviceVk       = m_pRenderDevice.RawPtr<RenderDeviceVkImpl>();
+ 
+-    ITexture* pBackBuffer = GetCurrentBackBufferRTV()->GetTexture();
++    auto* pCurrentView = GetCurrentBackBufferRTV();
++    if (!pCurrentView) return;
++    ITexture* pBackBuffer = pCurrentView->GetTexture();
+     pImmediateCtxVk->UnbindTextureFromFramebuffer(ClassPtrCast<TextureVkImpl>(pBackBuffer), false);
+ 
+     // To properly handle the case where vkAcquireNextImageKHR returns the same index twice in a row, use
+@@ -707,8 +927,21 @@ void SwapChainVkImpl::Present(Uint32 SyncInterval)
+         pImmediateCtxVk->AddSignalSemaphore(DrawCompleteSemaphore);
+     }
+ 
++#if PLATFORM_ANDROID
++    const auto submitStart = PresentClock::now();
++    bool canDefer = false;
++    const unsigned blocked = (m_DesiredPreTransform != SURFACE_TRANSFORM_IDENTITY ? 1u : 0u) |
++        (!m_SwapChainDesc.IsPrimary ? 2u : 0u) |
++        (m_SwapChainDesc.DepthBufferFormat != TEX_FORMAT_UNKNOWN ? 4u : 0u) |
++        (m_VSyncEnabled ? 8u : 0u) | (SyncInterval != 0 ? 16u : 0u);
++    g_PresentCosts.blocked |= blocked;
++#endif
+     pImmediateCtxVk->EnqueueSignal(m_FrameCompleteFence, m_FrameIndex++);
+     pImmediateCtxVk->Flush();
++#if PLATFORM_ANDROID
++    g_PresentCosts.submit += PresentCosts::Elapsed(submitStart);
++    const auto queueStart = PresentClock::now();
++#endif
+ 
+     if (!m_IsMinimized)
+     {
+@@ -716,26 +949,49 @@ void SwapChainVkImpl::Present(Uint32 SyncInterval)
+         // Only present if the image was acquired successfully
+         if (m_ImageAcquired)
+         {
+-            VkPresentInfoKHR PresentInfo{};
+-            PresentInfo.sType              = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
+-            PresentInfo.pNext              = nullptr;
+-            PresentInfo.waitSemaphoreCount = 1;
+-            // Unlike fences or events, the act of waiting for a semaphore also unsignals that semaphore
+-            VkSemaphore WaitSemaphore[] = {DrawCompleteSemaphore->Get()};
+-            PresentInfo.pWaitSemaphores = WaitSemaphore;
+-            PresentInfo.swapchainCount  = 1;
+-            PresentInfo.pSwapchains     = &m_VkSwapChain;
+-            PresentInfo.pImageIndices   = &m_BackBufferIndex;
+-            PresentInfo.pResults        = &Result;
+-            pDeviceVk->LockCmdQueueAndRun(
+-                pImmediateCtxVk->GetCommandQueueId(),
+-                [&PresentInfo](ICommandQueueVk* pCmdQueueVk) //
+-                {
+-                    pCmdQueueVk->Present(PresentInfo);
+-                } //
+-            );
++#if PLATFORM_ANDROID
++            if (!blocked && m_PresentThread)
++            {
++                m_PresentThread->Submit({pDeviceVk, pImmediateCtxVk->GetCommandQueueId(),
++                                         m_VkSwapChain, m_BackBufferIndex, DrawCompleteSemaphore->Get()});
++                Result = VK_SUCCESS; // checked by Drain before the next acquisition
++            }
++            else
++#endif
++            {
++                VkPresentInfoKHR PresentInfo{};
++                PresentInfo.sType              = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
++                PresentInfo.pNext              = nullptr;
++                PresentInfo.waitSemaphoreCount = 1;
++                // Unlike fences or events, the act of waiting for a semaphore also unsignals that semaphore
++                VkSemaphore WaitSemaphore[] = {DrawCompleteSemaphore->Get()};
++                PresentInfo.pWaitSemaphores = WaitSemaphore;
++                PresentInfo.swapchainCount  = 1;
++                PresentInfo.pSwapchains     = &m_VkSwapChain;
++                PresentInfo.pImageIndices   = &m_BackBufferIndex;
++                PresentInfo.pResults        = &Result;
++                VkResult overall = VK_SUCCESS;
++                pDeviceVk->LockCmdQueueAndRun(
++                    pImmediateCtxVk->GetCommandQueueId(),
++                    [&](ICommandQueueVk* pCmdQueueVk)
++                    {
++                        overall = pCmdQueueVk->Present(PresentInfo);
++                    }
++                );
++#if PLATFORM_ANDROID
++                Result = CombinePresentResults(overall, Result);
++#else
++                (void)overall;
++#endif
++            }
+         }
+ 
++#if PLATFORM_ANDROID
++        Result = AndroidPresentResult(Result, m_DesiredPreTransform == SURFACE_TRANSFORM_IDENTITY);
++        canDefer = !blocked && Result == VK_SUCCESS;
++        if (Result == VK_ERROR_SURFACE_LOST_KHR) Result = VK_ERROR_OUT_OF_DATE_KHR;
++        if (Result < 0 && Result != VK_ERROR_OUT_OF_DATE_KHR) m_PresentFailed = true;
++#endif
+         if (Result == VK_SUBOPTIMAL_KHR || Result == VK_ERROR_OUT_OF_DATE_KHR)
+         {
+             RecreateVulkanSwapchain(pImmediateCtxVk);
+@@ -747,21 +1003,62 @@ void SwapChainVkImpl::Present(Uint32 SyncInterval)
+         }
+     }
+ 
++#if PLATFORM_ANDROID
++    g_PresentCosts.queue += PresentCosts::Elapsed(queueStart);
++    const auto retireStart = PresentClock::now();
++#endif
+     if (m_SwapChainDesc.IsPrimary)
+     {
+         pImmediateCtxVk->FinishFrame();
+         pDeviceVk->ReleaseStaleResources();
+     }
+ 
++#if PLATFORM_ANDROID
++    g_PresentCosts.retire += PresentCosts::Elapsed(retireStart);
++    g_PresentCosts.Report();
++    if (m_PresentFailed) return;
++#endif
+     if (!m_IsMinimized)
+     {
+         ++m_SemaphoreIndex;
+         if (m_SemaphoreIndex >= m_SwapChainDesc.BufferCount)
+             m_SemaphoreIndex = 0;
+ 
++#if PLATFORM_ANDROID
++        if (canDefer)
++        {
++            // The game renders into private targets until the final blit. Let the CPU
++            // build that work while Android releases a surface buffer. Keep the same
++            // fence and frame limit, and acquire before any actual back-buffer use.
++            ThrottleFrameSubmission();
++            // Start only after a successful synchronous presentation. On small
++            // swapchains keep the immediate path, with deferred acquisition.
++            if (!m_PresentThread && !m_PresentThreadUnavailable && m_SwapChainDesc.BufferCount >= 3)
++            {
++                try
++                {
++                    m_PresentThread = std::make_unique<AndroidPresent>();
++                }
++                catch (const std::exception&)
++                {
++                    m_PresentThreadUnavailable = true;
++                    __android_log_print(ANDROID_LOG_WARN, "DantesNative", "Using synchronous present");
++                }
++            }
++            m_ImageAcquired = false;
++            m_AcquireDeferred = true;
++            return;
++        }
++#endif
+         bool EnableVSync = SyncInterval != 0;
+ 
+         VkResult res = (m_VSyncEnabled == EnableVSync) ? AcquireNextImage(pImmediateCtxVk) : VK_ERROR_OUT_OF_DATE_KHR;
++#if PLATFORM_ANDROID
++        if (res == VK_SUBOPTIMAL_KHR && m_DesiredPreTransform == SURFACE_TRANSFORM_IDENTITY)
++        {
++            res = VK_SUCCESS;
++        }
++#endif
+         if (res == VK_SUBOPTIMAL_KHR || res == VK_ERROR_OUT_OF_DATE_KHR)
+         {
+             m_VSyncEnabled = EnableVSync;
+@@ -793,6 +1090,11 @@ void SwapChainVkImpl::Present(Uint32 SyncInterval)
+ 
+ void SwapChainVkImpl::ReleaseSwapChainResources(DeviceContextVkImpl* pImmediateCtxVk, bool DestroyVkSwapChain)
+ {
++#if PLATFORM_ANDROID
++    m_PresentFailed = false;
++    m_PresentThread.reset(); // drains and joins before any images or semaphores are freed
++    m_AcquireDeferred = false;
++#endif
+     if (m_VkSwapChain == VK_NULL_HANDLE)
+         return;
+ 
+@@ -882,6 +1184,8 @@ void SwapChainVkImpl::Resize(Uint32 NewWidth, Uint32 NewHeight, SURFACE_TRANSFOR
+     bool RecreateSwapChain = false;
+ 
+ #if PLATFORM_ANDROID
++    if (m_PresentThread && m_PresentThread->Drain() != VK_SUCCESS)
++        RecreateSwapChain = true;
+     if (m_VkSurface != VK_NULL_HANDLE)
+     {
+         // Check orientation
+diff --git a/Graphics/GraphicsEngineVulkan/src/VulkanTypeConversions.cpp b/Graphics/GraphicsEngineVulkan/src/VulkanTypeConversions.cpp
+index 81f9356..1a01885 100644
+--- a/Graphics/GraphicsEngineVulkan/src/VulkanTypeConversions.cpp
++++ b/Graphics/GraphicsEngineVulkan/src/VulkanTypeConversions.cpp
+@@ -137,9 +137,9 @@ public:
+ 
+         // http://www.g-truc.net/post-0335.html
+         // http://renderingpipeline.com/2012/07/texture-compression/
+-        m_FmtToVkFmtMap[TEX_FORMAT_BC1_TYPELESS]   = VK_FORMAT_BC1_RGB_UNORM_BLOCK;
+-        m_FmtToVkFmtMap[TEX_FORMAT_BC1_UNORM]      = VK_FORMAT_BC1_RGB_UNORM_BLOCK;
+-        m_FmtToVkFmtMap[TEX_FORMAT_BC1_UNORM_SRGB] = VK_FORMAT_BC1_RGB_SRGB_BLOCK;
++        m_FmtToVkFmtMap[TEX_FORMAT_BC1_TYPELESS]   = VK_FORMAT_BC1_RGBA_UNORM_BLOCK;
++        m_FmtToVkFmtMap[TEX_FORMAT_BC1_UNORM]      = VK_FORMAT_BC1_RGBA_UNORM_BLOCK;
++        m_FmtToVkFmtMap[TEX_FORMAT_BC1_UNORM_SRGB] = VK_FORMAT_BC1_RGBA_SRGB_BLOCK;
+         m_FmtToVkFmtMap[TEX_FORMAT_BC2_TYPELESS]   = VK_FORMAT_BC2_UNORM_BLOCK;
+         m_FmtToVkFmtMap[TEX_FORMAT_BC2_UNORM]      = VK_FORMAT_BC2_UNORM_BLOCK;
+         m_FmtToVkFmtMap[TEX_FORMAT_BC2_UNORM_SRGB] = VK_FORMAT_BC2_SRGB_BLOCK;
+@@ -354,8 +354,8 @@ public:
+ 
+         m_VkFmtToTexFmtMap[VK_FORMAT_BC1_RGB_UNORM_BLOCK]       = TEX_FORMAT_BC1_UNORM;
+         m_VkFmtToTexFmtMap[VK_FORMAT_BC1_RGB_SRGB_BLOCK]        = TEX_FORMAT_BC1_UNORM_SRGB;
+-        m_VkFmtToTexFmtMap[VK_FORMAT_BC1_RGBA_UNORM_BLOCK]      = TEX_FORMAT_UNKNOWN;
+-        m_VkFmtToTexFmtMap[VK_FORMAT_BC1_RGBA_SRGB_BLOCK]       = TEX_FORMAT_UNKNOWN;
++        m_VkFmtToTexFmtMap[VK_FORMAT_BC1_RGBA_UNORM_BLOCK]      = TEX_FORMAT_BC1_UNORM;
++        m_VkFmtToTexFmtMap[VK_FORMAT_BC1_RGBA_SRGB_BLOCK]       = TEX_FORMAT_BC1_UNORM_SRGB;
+         m_VkFmtToTexFmtMap[VK_FORMAT_BC2_UNORM_BLOCK]           = TEX_FORMAT_BC2_UNORM;
+         m_VkFmtToTexFmtMap[VK_FORMAT_BC2_SRGB_BLOCK]            = TEX_FORMAT_BC2_UNORM_SRGB;
+         m_VkFmtToTexFmtMap[VK_FORMAT_BC3_UNORM_BLOCK]           = TEX_FORMAT_BC3_UNORM;

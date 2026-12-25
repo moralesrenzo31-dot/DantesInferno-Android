@@ -1,6 +1,7 @@
 package com.dantesinferno.game;
 
 import android.app.Activity;
+import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
@@ -28,6 +29,7 @@ public class SettingsActivity extends AppCompatActivity {
     private SwitchCompat switchTurboMode;
     private SwitchCompat switchDisableDebug;
     private SwitchCompat switchA6xxCompat;
+    private SwitchCompat switchNativeRenderer;
     private SwitchCompat switchShowFps;
     private Spinner spinnerFpsOpacity;
     private TextView tvDriverStatus;
@@ -46,6 +48,7 @@ public class SettingsActivity extends AppCompatActivity {
     private Spinner spinnerPerfProfile;
     private Spinner spinnerFpsLimit;
     private SwitchCompat switchBatteryGuard;
+    private Spinner spinnerLauncherLanguage;
     private Spinner spinnerGameLanguage;
     private Spinner spinnerAspectRatio;
     private final Map<Spinner, Integer> spinnerLastPos = new HashMap<>();
@@ -65,10 +68,25 @@ public class SettingsActivity extends AppCompatActivity {
     private Button btnRestartApp;
     private Button btnCheckUpdates;
 
+    // Track restart-required settings so toggling renderer/driver never leaves a stale process.
+    private boolean mInitialNativeRenderer;
+    private boolean mInitialUseTurnip;
+    private boolean mInitialA6xxCompat;
+    private String mInitialDriverName;
+
+    @Override
+    protected void attachBaseContext(Context newBase) {
+        super.attachBaseContext(LocaleHelper.wrap(newBase));
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         GameConfigManager.ensureDriverPreferencesMigrated(this);
+        mInitialNativeRenderer = GameConfigManager.isNativeRendererEnabled(this);
+        mInitialUseTurnip = GameConfigManager.isTurnipEnabled(this);
+        mInitialA6xxCompat = GameConfigManager.isA6xxCompatEnabled(this);
+        mInitialDriverName = GameConfigManager.getDriverName(this);
         setContentView(R.layout.activity_settings);
 
         initViews();
@@ -130,19 +148,40 @@ public class SettingsActivity extends AppCompatActivity {
         spinner.setSelection(clamped, false);
     }
 
+    private void saveAndExit(boolean showSavedToast) {
+        GameConfigManager.saveTomlConfig(this);
+        boolean nativeChanged = GameConfigManager.isNativeRendererEnabled(this) != mInitialNativeRenderer;
+        boolean driverChanged =
+                (GameConfigManager.isTurnipEnabled(this) != mInitialUseTurnip) ||
+                (GameConfigManager.isA6xxCompatEnabled(this) != mInitialA6xxCompat) ||
+                !java.util.Objects.equals(GameConfigManager.getDriverName(this), mInitialDriverName);
+        if (nativeChanged || (driverChanged && MainActivity.isSessionActive())) {
+            Toast.makeText(this, R.string.restarting_clean_process, Toast.LENGTH_SHORT).show();
+            RestartActivity.restart(this);
+            return;
+        }
+        if (showSavedToast) {
+            Toast.makeText(this, R.string.settings_saved_toast, Toast.LENGTH_SHORT).show();
+        }
+        finish();
+    }
+
+    @Override
+    public void onBackPressed() {
+        saveAndExit(false);
+    }
+
     private void initViews() {
         View btnBack = findViewById(R.id.btn_back);
         if (btnBack != null) {
-            btnBack.setOnClickListener(v -> {
-                GameConfigManager.saveTomlConfig(this);
-                finish();
-            });
+            btnBack.setOnClickListener(v -> saveAndExit(false));
         }
 
         switchUseTurnip = findViewById(R.id.switch_use_turnip);
         switchTurboMode = findViewById(R.id.switch_turbo_mode);
         switchDisableDebug = findViewById(R.id.switch_disable_debug);
         switchA6xxCompat = findViewById(R.id.switch_a6xx_compat);
+        switchNativeRenderer = findViewById(R.id.switch_native_renderer);
         switchShowFps = findViewById(R.id.switch_show_fps);
         spinnerFpsOpacity = findViewById(R.id.spinner_fps_opacity);
         tvDriverStatus = findViewById(R.id.tv_settings_driver_name);
@@ -158,6 +197,7 @@ public class SettingsActivity extends AppCompatActivity {
 
         spinnerPerfProfile = findViewById(R.id.spinner_perf_profile);
         spinnerFpsLimit = findViewById(R.id.spinner_fps_limit);
+        spinnerLauncherLanguage = findViewById(R.id.spinner_launcher_language);
         spinnerGameLanguage = findViewById(R.id.spinner_game_language);
         spinnerAspectRatio = findViewById(R.id.spinner_aspect_ratio);
 
@@ -196,6 +236,17 @@ public class SettingsActivity extends AppCompatActivity {
         setupGuardedSpinner(spinnerFpsLimit, R.array.fps_limit_options,
             GameConfigManager.getFpsLimitIdx(this),
             position -> GameConfigManager.setFpsLimitIdx(SettingsActivity.this, position));
+
+        setupGuardedSpinner(spinnerLauncherLanguage, R.array.launcher_language_options,
+            LocaleHelper.indexForLanguage(LocaleHelper.getSelectedLanguage(this)),
+            position -> {
+                String current = LocaleHelper.getSelectedLanguage(SettingsActivity.this);
+                String chosen = LocaleHelper.languageForIndex(position);
+                if (!chosen.equals(current)) {
+                    LocaleHelper.setSelectedLanguage(SettingsActivity.this, chosen);
+                    recreate();
+                }
+            });
 
         setupGuardedSpinner(spinnerGameLanguage, R.array.game_language_options,
             GameConfigManager.getGameLanguageIdx(this),
@@ -265,6 +316,18 @@ public class SettingsActivity extends AppCompatActivity {
                     ? R.string.a6xx_compat_enabled
                     : R.string.a6xx_compat_disabled;
                 Toast.makeText(this, msgRes, Toast.LENGTH_SHORT).show();
+            });
+        }
+
+        if (switchNativeRenderer != null) {
+            switchNativeRenderer.setChecked(GameConfigManager.isNativeRendererEnabled(this));
+            switchNativeRenderer.setOnCheckedChangeListener((bv, isChecked) -> {
+                GameConfigManager.setNativeRendererEnabled(this, isChecked);
+                GameConfigManager.saveTomlConfig(this);
+                int msgRes = isChecked
+                    ? R.string.native_renderer_enabled_toast
+                    : R.string.native_renderer_disabled_toast;
+                Toast.makeText(this, msgRes, Toast.LENGTH_LONG).show();
             });
         }
 
@@ -446,11 +509,7 @@ public class SettingsActivity extends AppCompatActivity {
         }
 
         if (btnApplyQuickSettings != null) {
-            btnApplyQuickSettings.setOnClickListener(v -> {
-                GameConfigManager.saveTomlConfig(this);
-                Toast.makeText(this, R.string.settings_saved_toast, Toast.LENGTH_SHORT).show();
-                finish();
-            });
+            btnApplyQuickSettings.setOnClickListener(v -> saveAndExit(true));
         }
 
     }

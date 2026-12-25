@@ -23,7 +23,11 @@ Both work:
 | **Snapdragon 865 / 870 / 888** (Adreno 650/660) | **Balanced · 720p** | **Mesa Turnip** (enable Adreno 6xx compat if needed) |
 | **MediaTek Dimensity / Samsung Exynos / Google Tensor** (Mali / Xclipse) | **Balanced · 720p** | **System Vulkan** *(Turnip is Adreno-only)* |
 
-### 4. How do I load a custom Mesa Turnip driver?
+### 4. How do I enable the Native Vulkan Renderer or Turnip Safe Mode (`v1.0.29+`)?
+- **Native Vulkan Renderer (DiligentCore, Experimental):** open **Settings → Graphics → Native Renderer (DiligentCore Vulkan)**, save, and **restart the app**. This bypasses Xenos GPU emulation for smoother frame pacing (and includes CPU BC texture decoding for Mali GPUs). Xenos remains the default if disabled.
+- **Turnip / Adreno Safe Mode (`noubwc,nolrz`):** if you see a black screen on Adreno 6xx or Turnip v27, enable **Turnip / Adreno Safe Mode** in *Settings → Graphics* and restart.
+
+### 5. How do I load a custom Mesa Turnip driver?
 1. Download a standard **AdrenoTools `.zip`** Turnip driver package for your Adreno GPU.
 2. Open the launcher → **Settings → GPU Driver** → import the `.zip` and enable **Custom Turnip Driver**.
 3. If a driver crashes during Vulkan init, the launcher automatically recovers and falls back to System Vulkan on the next launch.
@@ -55,7 +59,11 @@ Ambas opciones funcionan:
 - **Snapdragon 865 / 870 / 888:** `Equilibrado · 720p` con **Mesa Turnip**.
 - **MediaTek Dimensity / Exynos / Tensor (Mali / Xclipse):** `Equilibrado · 720p` con **Vulkan del sistema** *(Turnip es solo para Adreno)*.
 
-### 4. ¿Cómo funciona el HUD táctil y el botón deslizante de habilidades (`LB`)?
+### 4. ¿Cómo activo el Renderizador Nativo o el Modo Seguro Turnip (`v1.0.29+`)?
+- **Renderizador Nativo (DiligentCore Vulkan, Experimental):** entra a **Ajustes → Gráficos → Renderizador nativo (DiligentCore Vulkan)**, guarda y **reinicia la app**. Evita la emulación GPU Xenos para mejorar la estabilidad de fotogramas (e incluye decodificación BC por CPU para GPUs Mali). Xenos sigue siendo el modo por defecto si está desactivado.
+- **Modo Seguro Turnip / Adreno (`noubwc,nolrz`):** si sufres pantalla negra en Adreno 6xx o Turnip v27, activa **Modo Seguro Turnip / Adreno** en *Ajustes → Gráficos* y reinicia.
+
+### 5. ¿Cómo funciona el HUD táctil y el botón deslizante de habilidades (`LB`)?
 - **Mantén `LB`** para mostrar tus magias o combinar con `RB`.
 - **Desliza desde `LB`** hacia arriba (`Y`), derecha (`B`), abajo (`A`) o izquierda (`X`) para lanzar habilidades con un solo gesto.
 - En el **ícono de lápiz** (arriba a la izquierda) puedes mover cualquier control y escalarlo de **60% a 220%**.

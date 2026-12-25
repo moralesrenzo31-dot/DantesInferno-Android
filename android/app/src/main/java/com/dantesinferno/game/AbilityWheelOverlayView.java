@@ -5,6 +5,7 @@ import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RectF;
+import android.os.SystemClock;
 import android.util.AttributeSet;
 import android.view.View;
 
@@ -24,12 +25,30 @@ public class AbilityWheelOverlayView extends View {
     public static final int DIR_LEFT = 4;
 
     private float density = 1f;
+    private float outerR = 72f;
+    private float innerR = 23f;
+    private float edgePad = 6f;
+    private float dirtyHalfExtent = 82f;
+    private float maxTrail = 62f;
+    private float minOrbMoveSq = 4f;
+    private float labelTextOffset = 0f;
+    private float slotLetterTextOffset = 0f;
+
     private float anchorX = 0f;
     private float anchorY = 0f;
     private float dragDx = 0f;
     private float dragDy = 0f;
     private int activeDir = DIR_NONE;
     private boolean active = false;
+
+    private int lastInvDir = DIR_NONE;
+    private float lastInvCx = Float.NaN;
+    private float lastInvCy = Float.NaN;
+    private float lastInvTx = Float.NaN;
+    private float lastInvTy = Float.NaN;
+    private long lastInvMs = 0L;
+    private boolean hasLastDirtyRect = false;
+    private int lastDirtyL = 0, lastDirtyT = 0, lastDirtyR = 0, lastDirtyB = 0;
 
     private Paint ringFillPaint;
     private Paint ringStrokePaint;
@@ -70,6 +89,13 @@ public class AbilityWheelOverlayView extends View {
         setFocusable(false);
         setClickable(false);
         density = getResources().getDisplayMetrics().density;
+        outerR = 72f * density;
+        innerR = 23f * density;
+        edgePad = 6f * density;
+        dirtyHalfExtent = outerR + 10f * density;
+        maxTrail = outerR - 10f * density;
+        float minOrbMove = Math.max(2f, 2.0f * density);
+        minOrbMoveSq = minOrbMove * minOrbMove;
 
         ringFillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         ringFillPaint.setStyle(Paint.Style.FILL);
@@ -143,6 +169,11 @@ public class AbilityWheelOverlayView extends View {
         thumbRingPaint.setStyle(Paint.Style.STROKE);
         thumbRingPaint.setStrokeWidth(1.5f * density);
         thumbRingPaint.setColor(0xFFFFE7B8);
+
+        Paint.FontMetrics labelFm = labelPaint.getFontMetrics();
+        labelTextOffset = -(labelFm.ascent + labelFm.descent) * 0.5f;
+        Paint.FontMetrics slotFm = slotLetterPaint.getFontMetrics();
+        slotLetterTextOffset = -(slotFm.ascent + slotFm.descent) * 0.5f;
     }
 
     @Override
@@ -150,7 +181,18 @@ public class AbilityWheelOverlayView extends View {
         return false;
     }
 
+    private float clampCenterX(float x) {
+        int w = getWidth();
+        return w > 0 ? Math.max(outerR + edgePad, Math.min(w - outerR - edgePad, x)) : x;
+    }
+
+    private float clampCenterY(float y) {
+        int h = getHeight();
+        return h > 0 ? Math.max(outerR + edgePad, Math.min(h - outerR - edgePad, y)) : y;
+    }
+
     public void showOrUpdate(float cx, float cy, float dx, float dy, int dir) {
+        boolean wasHidden = !this.active || getVisibility() != View.VISIBLE;
         this.anchorX = cx;
         this.anchorY = cy;
         this.dragDx = dx;
@@ -160,12 +202,69 @@ public class AbilityWheelOverlayView extends View {
         if (getVisibility() != View.VISIBLE) {
             setVisibility(View.VISIBLE);
         }
-        invalidate();
+
+        float clampedCx = clampCenterX(cx);
+        float clampedCy = clampCenterY(cy);
+        float dist = (float) Math.sqrt(dx * dx + dy * dy);
+        float tx = clampedCx + dx;
+        float ty = clampedCy + dy;
+        if (dist > maxTrail && dist > 0.001f) {
+            float k = maxTrail / dist;
+            tx = clampedCx + dx * k;
+            ty = clampedCy + dy * k;
+        }
+
+        long nowMs = SystemClock.uptimeMillis();
+        boolean dirChanged = wasHidden || (dir != lastInvDir);
+        boolean anchorChanged = Float.isNaN(lastInvCx)
+                || Math.abs(clampedCx - lastInvCx) >= 1f
+                || Math.abs(clampedCy - lastInvCy) >= 1f;
+        float odx = tx - lastInvTx;
+        float ody = ty - lastInvTy;
+        boolean orbMoved = Float.isNaN(lastInvTx) || (odx * odx + ody * ody) >= minOrbMoveSq;
+
+        if (!dirChanged && !anchorChanged && !(orbMoved && (nowMs - lastInvMs) >= 33L)) {
+            return;
+        }
+
+        lastInvDir = dir;
+        lastInvCx = clampedCx;
+        lastInvCy = clampedCy;
+        lastInvTx = tx;
+        lastInvTy = ty;
+        lastInvMs = nowMs;
+
+        if (getWidth() > 0 && getHeight() > 0) {
+            int l = Math.max(0, (int) Math.floor(clampedCx - dirtyHalfExtent));
+            int t = Math.max(0, (int) Math.floor(clampedCy - dirtyHalfExtent));
+            int r = Math.min(getWidth(), (int) Math.ceil(clampedCx + dirtyHalfExtent));
+            int b = Math.min(getHeight(), (int) Math.ceil(clampedCy + dirtyHalfExtent));
+            if (hasLastDirtyRect && !wasHidden) {
+                invalidate(Math.min(l, lastDirtyL), Math.min(t, lastDirtyT),
+                        Math.max(r, lastDirtyR), Math.max(b, lastDirtyB));
+            } else {
+                invalidate(l, t, r, b);
+            }
+            lastDirtyL = l;
+            lastDirtyT = t;
+            lastDirtyR = r;
+            lastDirtyB = b;
+            hasLastDirtyRect = true;
+        } else {
+            invalidate();
+        }
     }
 
     public void hideOverlay() {
         this.active = false;
         this.activeDir = DIR_NONE;
+        this.lastInvDir = DIR_NONE;
+        this.lastInvCx = Float.NaN;
+        this.lastInvCy = Float.NaN;
+        this.lastInvTx = Float.NaN;
+        this.lastInvTy = Float.NaN;
+        this.lastInvMs = 0L;
+        this.hasLastDirtyRect = false;
         if (getVisibility() != View.GONE) {
             setVisibility(View.GONE);
         }
@@ -175,12 +274,9 @@ public class AbilityWheelOverlayView extends View {
     protected void onDraw(@NonNull Canvas canvas) {
         if (!active) return;
 
-        final float outerR = 72f * density;
-        final float innerR = 23f * density;
-        final float pad = 6f * density;
         // Keep wheel safely inside screen edges if the button was dragged near a border
-        final float cx = Math.max(outerR + pad, Math.min(getWidth() - outerR - pad, anchorX));
-        final float cy = Math.max(outerR + pad, Math.min(getHeight() - outerR - pad, anchorY));
+        final float cx = clampCenterX(anchorX);
+        final float cy = clampCenterY(anchorY);
 
         outerRect.set(cx - outerR, cy - outerR, cx + outerR, cy + outerR);
 
@@ -214,10 +310,8 @@ public class AbilityWheelOverlayView extends View {
         // 4. Center cancel/idle medallion
         canvas.drawCircle(cx, cy, innerR, centerFillPaint);
         canvas.drawCircle(cx, cy, innerR, centerStrokePaint);
-        Paint.FontMetrics fm = labelPaint.getFontMetrics();
-        float textCenterOffset = -(fm.ascent + fm.descent) * 0.5f;
         labelPaint.setColor(activeDir == DIR_NONE ? 0xFFFFD99B : 0xB0C9B294);
-        canvas.drawText(activeDir == DIR_NONE ? "✕" : "LB", cx, cy + textCenterOffset, labelPaint);
+        canvas.drawText(activeDir == DIR_NONE ? "✕" : "LB", cx, cy + labelTextOffset, labelPaint);
 
         // 5. Four cardinal Xbox 360 magic combo badges: ↑ LB+Y, → LB+B, ↓ LB+A, ← LB+X
         final float iconDist = (innerR + outerR) * 0.52f;
@@ -234,8 +328,7 @@ public class AbilityWheelOverlayView extends View {
         drawMagicSlotBadge(canvas, cx - iconDist, cy, "X", 0xFF4BA3F2, activeDir == DIR_LEFT);
 
         // 6. Clamped live thumb drag indicator
-        float maxTrail = outerR - 10f * density;
-        float dist = (float) Math.hypot(dragDx, dragDy);
+        float dist = (float) Math.sqrt(dragDx * dragDx + dragDy * dragDy);
         float tx = cx + dragDx;
         float ty = cy + dragDy;
         if (dist > maxTrail && dist > 0.001f) {
@@ -260,9 +353,7 @@ public class AbilityWheelOverlayView extends View {
         canvas.drawCircle(x, y, r, slotBadgeStrokePaint);
 
         slotLetterPaint.setColor(selected ? 0xFF140906 : 0xFFFFF4DC);
-        Paint.FontMetrics fm = slotLetterPaint.getFontMetrics();
-        float textOff = -(fm.ascent + fm.descent) * 0.5f;
-        canvas.drawText(letter, x, y + textOff, slotLetterPaint);
+        canvas.drawText(letter, x, y + slotLetterTextOffset, slotLetterPaint);
     }
 
     private void drawCardinalChevron(Canvas canvas, float x, float y, float angleDeg,

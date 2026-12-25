@@ -6,8 +6,6 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Path;
-import android.os.Handler;
-import android.os.Looper;
 import android.os.SystemClock;
 import android.util.AttributeSet;
 import android.view.MotionEvent;
@@ -303,7 +301,7 @@ public class SlidingAbilityButtonView extends View {
 
                 float dx = (event.getX(pIdx) - downX) * getScaleX();
                 float dy = (event.getY(pIdx) - downY) * getScaleY();
-                float dist = (float) Math.hypot(dx, dy);
+                float dist = (float) Math.sqrt(dx * dx + dy * dy);
 
                 if (!sliding && dist >= slideStartPx) {
                     sliding = true;

@@ -9,12 +9,12 @@
 </p>
 
 <p align="center">
-  <img src="docs/social_preview_1280x640.jpg" alt="Dante's Inferno Native Android ARM64 Port" width="800" />
+  <img src="docs/cover_banner.png" alt="Dante's Inferno Native Android ARM64 Port" width="860" />
 </p>
 
 <p align="center">
   <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/latest">
-    <img src="https://img.shields.io/badge/⬇️_Download_Latest_APK-v1.0.28_(ARM64)-B92C20?style=for-the-badge" alt="Download Latest APK" />
+    <img src="https://img.shields.io/badge/⬇️_Download_Latest_APK-v1.0.29_(ARM64)-B92C20?style=for-the-badge" alt="Download Latest APK" />
   </a>
   <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/1">
     <img src="https://img.shields.io/badge/🧪_Report_Your_Device_FPS-Issue_%231-D4A762?style=for-the-badge" alt="Report Your Device FPS" />
@@ -40,7 +40,21 @@ Unlike traditional emulators or JIT runtimes, static recompilation translates th
 
 ---
 
-## ✨ What's New in `v1.0.28`
+## ✨ What's New in `v1.0.29`
+
+### ⚡ Optional Native Vulkan Renderer (DiligentCore) & Frame-Pacing Overhaul
+- **New Experimental Native Vulkan Renderer** *(Settings → Graphics → Native Renderer, requires restart; Xenos remains default)*: replaces Xenos GPU emulation with a direct D3D-to-DiligentCore Vulkan path featuring deferred swapchain image acquisition + async presentation (100% deferred/async on Adreno), `VK_SUBOPTIMAL_KHR` `IDENTITY` handling, partial `Clear`/`Resolve` + stencil/D24 depth parity, background pipeline cache & shader storage persistence, and per-material SRB/layout caching.
+- **Measured on POCO F5 Pro (720p Native, Qualcomm System Vulkan, 249 s gameplay):** **56.10 FPS weighted avg** (56.73 median, 42.44 min), **0 stutters > 100 ms** (worst single frame 56.75 ms), **0 Vulkan/PSO errors**, **0.0 audio underruns/s**. *(Further GPU/TBDR dynamic-rendering optimization for locked 55–60 FPS is planned next.)*
+
+### 🌐 Multi-Language Launcher & Community Compatibility Fixes (Issues #1 & #3)
+- **4-Language Launcher UI:** switch seamlessly between **English, Español, Português, and Русский** inside Settings (`LocaleHelper`).
+- **Turnip / Adreno Safe Mode (`noubwc,nolrz`):** toggle in *Settings → Graphics* disables UBWC/LRZ and Vulkan command batching to help mitigate black screens on Adreno 6xx / Turnip v27 (Issue #1).
+- **Non-Adreno / Mali GPU Startup Fixes (Issue #3):** relaxed Vulkan initialization so `geometryShader` and `fillModeNonSolid` are no longer hard requirements, and added CPU BC1/BC2/BC3/BC5 → RGBA8 texture decoding in the native renderer when hardware BC is unavailable (e.g., Mali-G57 / Helio G99).
+- **Android 13 / Handheld Surface Init & Volume Keys (Issues #1 & #3):** requests the surface size before first layout, ignores transient `0×0` sizes during `surfaceCreated` (targeting Odin 2 Portal Android 13 black screen at launch), and falls back cleanly to system volume handling if internal audio control fails.
+
+---
+
+## ✨ Highlights from `v1.0.28`
 
 ### 🚀 Deep Engine, Vulkan GPU & Audio Optimizations
 - **Adreno TBDR `VkCmdBatcher` v2 + HW GPU Timestamps**: coalesces split `VkRenderPass` chains across mid-pass compute bindings and resident texture uploads (`LoadTextureDataFromResidentMemoryImpl`) with strict `ImageView`/`Framebuffer`/`DescriptorSet` hazard tracking, slashing Adreno GMEM tile flushes and adding non-blocking hardware GPU frame profiling (`VK_QUERY_TYPE_TIMESTAMP`).
@@ -95,7 +109,7 @@ We need testers across **Snapdragon, Dimensity (Mali), Exynos (Xclipse), and han
 
 | Device | SoC / GPU | Driver | Profile | Status | Notes |
 |---|---|---|---|---|---|
-| **POCO F5 Pro** | Snapdragon 8+ Gen 1 / Adreno 730 | System Vulkan & Turnip | 720p / 1080p | ✅ Playable | Baseline dev device (Android 15 HyperOS, 120 Hz) |
+| **POCO F5 Pro** | Snapdragon 8+ Gen 1 / Adreno 730 | System Vulkan & Turnip | 720p / 1080p | ✅ Playable | Baseline dev device (Android 15 HyperOS, 56.1 FPS avg in 720p Native, 0.0 audio underruns) |
 | **Snapdragon 8 Gen 2 / 3 / Elite** | Adreno 740 / 750 / 830 | System / Turnip | 720p / 1080p | 🧪 Testers wanted | Share your FPS in Issues or Discussions |
 | **Snapdragon 865 / 870 / 7+ Gen 2** | Adreno 650 / 725 | System / Turnip | Balanced · 720p | 🧪 Testers wanted | Share your FPS in Issues or Discussions |
 | **MediaTek Dimensity / Exynos / Tensor** | Mali / Immortalis / Xclipse | System Vulkan | Balanced · 720p | 🧪 Testers wanted | Help verify non-Adreno Vulkan compatibility |
