@@ -33,12 +33,17 @@ final class RendererPolicy {
         gpu = detected.isEmpty() ? hint : detected;
         String id = gpu.toLowerCase(Locale.ROOT).replace("(tm)", "").replace(" ", "").replace("-", "");
         boolean adreno7 = id.contains("adreno7") || id.contains("adreno8");
-        boolean mali = id.contains("malig615") || id.contains("malig720");
-        boolean limited = id.contains("malig57") || id.contains("adreno640")
-                || (memoryMb > 0 && memoryMb < 5000) || oldVulkan;
-        recommended = !limited && (adreno7 || mali) ? NATIVE : XENOS;
+        boolean adreno6High = id.contains("adreno640") || id.contains("adreno644")
+                || id.contains("adreno650") || id.contains("adreno660") || id.contains("adreno642");
+        boolean mali = id.contains("malig615") || id.contains("malig720") || id.contains("immortalis");
+        boolean lowMemOrOldVk = (memoryMb > 0 && memoryMb < 5000) || oldVulkan;
+        boolean limited = id.contains("malig57") || adreno6High || lowMemOrOldVk;
+        // Adreno 640/650/660/644 (e.g. POCO X3 Pro Snapdragon 860, #12) initialize Native
+        // DiligentCore/Vulkan cleanly and run far faster than Xenos (especially at 540p with
+        // dante_low_end_effects), while AUTO still falls back to Xenos if Native ever fails.
+        recommended = !lowMemOrOldVk && (adreno7 || adreno6High || mali) ? NATIVE : XENOS;
         edge = limited ? 540 : 720;
-        experimental = limited || !adreno7 || id.contains("adreno725") || id.contains("adreno750")
+        experimental = limited || !adreno7 || id.contains("adreno725")
                 || s.contains("odin");
     }
 
@@ -51,6 +56,16 @@ final class RendererPolicy {
     }
 
     static int forAttempt(int selected, int failures) {
+        return forAttempt(selected, failures, true);
+    }
+
+    /**
+     * Only alternate between NATIVE and XENOS when allowSwitch is true (AUTO mode).
+     * Explicit user renderer choices (NATIVE or XENOS) must stay on that renderer even
+     * in safe/recovery mode (fixes #18 Adreno 750 flipping NATIVE -> broken XENOS).
+     */
+    static int forAttempt(int selected, int failures, boolean allowSwitch) {
+        if (!allowSwitch) return selected;
         return failures < 2 ? selected : selected == NATIVE ? XENOS : NATIVE;
     }
 }

@@ -50,6 +50,9 @@ void SetAndroidSurfaceAttached(bool attached);
 void RequestAndroidSurfaceDetachSync();
 void RequestAndroidSurfaceReattach();
 void ProcessPendingAndroidSurfaceTransitions();
+bool IsAndroidSurfaceAttached() noexcept;
+uint64_t NativePresentFailures() noexcept;
+bool IsAudioUserMuted() noexcept;
 void SetAdpfTargetFps(int target_fps) noexcept;
 void SetAdpfPaused(bool paused) noexcept;
 void SetAudioUserMuted(bool muted) noexcept;
@@ -97,7 +100,7 @@ int rex::ui::SDLWindowedAppContext::RunMainMessageLoop() {
   SDL_AddEventWatch(&AndroidSurfaceLifecycleEventWatch, nullptr);
   dantes::timing::PaintWatch watch;
   dantes::boot::Progress progress;
-  int64_t next_check_ms = 0, stats_ms = 0;
+  int64_t next_check_ms = 0, stats_ms = 0, last_reattach_retry_ms = 0;
   uint64_t last_frames = 0, last_presents = 0, last_pipelines = 0;
   uint32_t last_errors = 0;
   bool foreground = true;
@@ -127,6 +130,13 @@ int rex::ui::SDLWindowedAppContext::RunMainMessageLoop() {
     if (now_ms >= next_check_ms) {
       next_check_ms = now_ms + 250;
       const bool xenos_bypass = dantes::IsXenosHostRenderingDisabled();
+      // If foreground ResumeSurface() was deferred during an Android 14 surface transition,
+      // keep retrying every 500 ms so the swapchain cannot stay permanently black at 60 guest FPS.
+      if (foreground && xenos_bypass && !dantes::IsAndroidSurfaceAttached() &&
+          now_ms - last_reattach_retry_ms >= 500) {
+        last_reattach_retry_ms = now_ms;
+        dantes::SetAndroidSurfaceAttached(true);
+      }
       const bool active = foreground && windows_.size() == 1 && paint_event_type_ != 0 &&
                           (xenos_bypass || dantes::PresentationActive());
       const auto frames = g_guest_frame_count.load(std::memory_order_relaxed);
@@ -135,6 +145,10 @@ int rex::ui::SDLWindowedAppContext::RunMainMessageLoop() {
         dantes::WriteBootDiagnosticLine(std::string("Frame check ") + event +
             " ms=" + std::to_string(now_ms - progress.start_ms) +
             " guest=" + std::to_string(frames) + " present=" + std::to_string(presents) +
+            " surf=" + std::to_string(dantes::IsAndroidSurfaceAttached() ? 1 : 0) +
+            " pfail=" + std::to_string(dantes::NativePresentFailures()) +
+            " audio=" + std::to_string(g_audio_submit_count.load(std::memory_order_relaxed)) +
+            " muted=" + std::to_string(dantes::IsAudioUserMuted() ? 1 : 0) +
             " errors=" + std::to_string(dantes::SurfaceErrors()) +
             " pipelines=" + std::to_string(dantes::CompiledPipelines()) +
             " custom=" + std::to_string(dantes::driver::IsTurnipActive()) + " " + dantes::BootCounters());
@@ -391,8 +405,12 @@ int RunWindowedApp(int argc, char** argv) {
 #else
   const char* engine_tag = "BASE";
 #endif
+  const char* sid_env = std::getenv("DANTES_SESSION_ID");
+  const char* req_env = std::getenv("DANTES_REQUESTED_RENDERER");
   dantes::WriteBootDiagnosticLine(
-      std::string("Boot start: engine=") + engine_tag +
+      std::string("Boot start: sid=") + ((sid_env && *sid_env) ? sid_env : "00000000") +
+      " engine=" + engine_tag +
+      " req=" + ((req_env && *req_env) ? req_env : (g_graphics_config.use_native_renderer ? "dante" : "xenos")) +
       " renderer=" + (g_graphics_config.use_native_renderer ? "dante" : "xenos") +
       " output_edge=" + std::to_string(g_graphics_config.output_edge) +
       " perf=" + std::to_string(g_graphics_config.perf_profile));

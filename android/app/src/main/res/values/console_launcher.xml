@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="console_menu_play">PLAY</string>
+    <string name="console_menu_resume">RESUME</string>
+    <string name="console_menu_game_data">GAME DATA &amp; SAVES</string>
+    <string name="console_menu_my_device">MY DEVICE</string>
+    <string name="console_menu_options">OPTIONS</string>
+    <string name="console_menu_updates_support">UPDATES &amp; SUPPORT</string>
+
+    <string name="console_last_played_fmt">Last played · %1$s</string>
+    <string name="console_last_played_never">Tap to begin</string>
+    <string name="console_ready_badge">READY TO PLAY</string>
+    <string name="console_paused_badge">PAUSED IN BACKGROUND</string>
+    <string name="console_setup_badge">GAME DATA REQUIRED</string>
+    <string name="console_update_available_pill">UPDATE AVAILABLE · %1$s</string>
+
+    <string name="console_hint_play">Launch Dante\'s Inferno with your current graphics and driver configuration.</string>
+    <string name="console_hint_game_data">Manage game folder or ISO, saved games, TU2 patch, DLC packages and shader cache.</string>
+    <string name="console_hint_my_device">Inspect detected hardware, honest performance expectations and recommended settings.</string>
+    <string name="console_hint_options">Adjust graphics, GPU drivers, touch controls and languages.</string>
+    <string name="console_hint_updates">Check GitHub Releases, report issues or locate diagnostic logs.</string>
+    <string name="console_btn_back">BACK</string>
+    <string name="console_btn_select">SELECT</string>
+
+    <string name="console_gd_change_source">CHANGE GAME FOLDER / ISO</string>
+    <string name="console_gd_saves">SAVED GAMES</string>
+    <string name="console_gd_tu2_patch">TU2 UPDATE (.xexp / STFS / .zip)</string>
+    <string name="console_gd_dlc">DLC PACKAGES</string>
+    <string name="console_gd_clear_cache">CLEAR SHADER CACHE</string>
+    <string name="console_gd_storage_used">%1$.2f GB game data</string>
+    <string name="console_gd_storage_free">%1$.2f GB free</string>
+    <string name="console_gd_edition_ready">GAME READY · %1$s</string>
+    <string name="console_gd_edition_missing">GAME FILES NOT LINKED</string>
+    <string name="console_gd_cache_dlc_summary">Shader cache: %1$.1f MB · DLC: %2$d</string>
+
+    <string name="console_saves_breadcrumb">GAME DATA / %1$d SAVED</string>
+    <string name="console_saves_export_all">EXPORT ALL SAVES (.ZIP)</string>
+    <string name="console_saves_import">IMPORT SAVES (.ZIP)</string>
+    <string name="console_saves_empty">No saved games found yet. Start playing to create your first save.</string>
+    <string name="console_saves_hint">Exports only your Xbox 360 saved games (00000001). DLC and game files are never modified.</string>
+    <string name="console_saves_exported_toast">Exported %1$d save file(s) to ZIP.</string>
+    <string name="console_saves_none_to_export">There are no saved games to export yet.</string>
+    <string name="console_saves_imported_toast">Restored %1$d save file(s) cleanly.</string>
+    <string name="console_saves_import_empty">No valid Dante\'s Inferno saves (454108CF/00000001) found in that ZIP.</string>
+    <string name="console_saves_io_error">Save backup error: %1$s</string>
+
+    <string name="console_device_hardware_title">DETECTED HARDWARE</string>
+    <string name="console_device_recommended_title">RECOMMENDED SETUP</string>
+    <string name="console_device_tier_optimal">OPTIMAL</string>
+    <string name="console_device_tier_recommended">RECOMMENDED</string>
+    <string name="console_device_tier_playable">PLAYABLE</string>
+    <string name="console_device_tier_experimental">EXPERIMENTAL</string>
+    <string name="console_device_tier_unsupported">BELOW MINIMUM</string>
+    <string name="console_device_specs_fmt">Device: %1$s\nSoC: %2$s\nGPU: %3$s\nRAM: %4$.1f GB · Android %5$s · Vulkan 1.1: %6$s</string>
+    <string name="console_device_yes">Yes</string>
+    <string name="console_device_no">No</string>
+    <string name="console_device_fps_estimate_fmt">Estimated range: ~%1$d–%2$d FPS (varies by combat &amp; thermals)</string>
+    <string name="console_device_system_rec_fmt">System Vulkan (Base): %1$s · %2$s · %3$s</string>
+    <string name="console_device_turnip_optional">Turnip Driver: Optional. System Vulkan runs well; Mesa Turnip v25–v27 (with nolrz) can also be tested.</string>
+    <string name="console_device_turnip_avoid">Turnip Driver: NOT recommended on Adreno 750/8xx (causes black screen). Keep System Vulkan + Native.</string>
+    <string name="console_device_turnip_compat">Turnip Driver: Optional for Adreno 6xx. If using Turnip, enable Safe Mode (noubwc, nolrz) in Drivers.</string>
+    <string name="console_device_turnip_mali">Turnip Driver: Not supported on Mali / non-Adreno GPUs. Keep System Vulkan enabled.</string>
+    <string name="console_device_apply_btn">APPLY RECOMMENDED CONFIG</string>
+    <string name="console_device_open_drivers_btn">OPEN DRIVER SETTINGS</string>
+    <string name="console_device_applied_toast">Recommended configuration applied for %1$s.</string>
+    <string name="console_device_autoconfigured_toast">Auto-configured for your device: %1$s.</string>
+
+    <string name="console_updates_current_fmt">Installed version: v%1$s</string>
+    <string name="console_updates_checking">Checking GitHub Releases…</string>
+    <string name="console_updates_uptodate_fmt">You are up to date (latest: %1$s).</string>
+    <string name="console_updates_available_fmt">New update available: %1$s</string>
+    <string name="console_updates_offline">Offline or unreachable. Tap Check for Updates to retry.</string>
+    <string name="console_updates_check_btn">CHECK FOR UPDATES</string>
+    <string name="console_updates_download_btn">DOWNLOAD &amp; INSTALL UPDATE</string>
+    <string name="console_support_github_btn">OPEN GITHUB REPOSITORY</string>
+    <string name="console_support_issues_btn">REPORT AN ISSUE (GITHUB)</string>
+    <string name="console_support_log_fmt">Diagnostic log path:\n%1$s</string>
+
+    <string name="console_exit_confirm_title">Exit Launcher?</string>
+    <string name="console_exit_confirm_msg">Close Dante\'s Inferno Launcher now?</string>
+    <string name="console_exit_btn">Exit</string>
+
+    <string name="console_time_just_now">just now</string>
+    <string name="console_time_mins_ago">%1$d min ago</string>
+    <string name="console_time_hours_ago">%1$d h ago</string>
+    <string name="console_time_days_ago">%1$d d ago</string>
+
+    <!-- Minimalist Console Options & Per-GPU Driver Guide -->
+    <string name="opt_btn_auto_adjust">⚡ AUTO-CONFIGURE</string>
+    <string name="opt_btn_restart_short">↺ RESTART</string>
+    <string name="opt_tab_display">DISPLAY</string>
+    <string name="opt_tab_graphics">GRAPHICS</string>
+    <string name="opt_tab_drivers">DRIVERS</string>
+    <string name="opt_tab_controls">CONTROLS</string>
+    <string name="opt_tab_files">FILES</string>
+    <string name="opt_tab_advanced">ADVANCED</string>
+    <string name="opt_footer_change">‹ › CHANGE</string>
+    <string name="opt_footer_save_back">← SAVE &amp; BACK</string>
+    <string name="opt_pill_auto_optimized">AUTO-OPTIMIZED</string>
+    <string name="opt_pill_custom">CUSTOM</string>
+    <string name="opt_state_on">Enabled</string>
+    <string name="opt_state_off">Disabled</string>
+    <string name="opt_resolution">Resolution</string>
+    <string name="opt_fps_target">FPS Target</string>
+    <string name="opt_aspect_ratio">Aspect Ratio</string>
+    <string name="opt_fps_counter">FPS Counter</string>
+    <string name="opt_fps_opacity">FPS Counter Opacity</string>
+    <string name="opt_launcher_lang">Launcher Language</string>
+    <string name="opt_game_lang">In-Game Language</string>
+    <string name="opt_quick_profile">Quick Profile</string>
+    <string name="opt_light_effects">Light Effects (Mali / Mid-Range)</string>
+    <string name="opt_present_effect">Image Filter</string>
+    <string name="opt_anisotropic">Anisotropic Filtering</string>
+    <string name="opt_active_driver">Active GPU Driver</string>
+    <string name="opt_install_turnip">Install Custom Turnip Driver</string>
+    <string name="opt_restore_system_driver">Use System Vulkan Driver</string>
+    <string name="opt_auto_hide_hud">Auto-Hide Controls (Videos &amp; Idle)</string>
+    <string name="opt_camera_sensitivity">Touch Camera Sensitivity</string>
+    <string name="opt_reset_hud">Reset HUD Button Positions</string>
+    <string name="opt_install_dlc_file">Install DLC Package(s)</string>
+    <string name="opt_install_dlc_folder">Install DLC Folder</string>
+    <string name="opt_manage_dlc">Manage Installed DLCs</string>
+    <string name="opt_shader_threads">Shader Compiler Threads</string>
+    <string name="opt_vulkan_present">Vulkan Present Mode</string>
+
+    <string name="driver_verdict_none_needed_title">NO CUSTOM DRIVER NEEDED · %1$s</string>
+    <string name="driver_verdict_optional_detail">Your GPU works great out of the box with the System Vulkan driver in Native mode. Optional if you want to test an alternative: %1$s.</string>
+    <string name="driver_verdict_avoid_title">DO NOT INSTALL TURNIP ON THIS GPU · %1$s</string>
+    <string name="driver_verdict_mali_title">USE SYSTEM VULKAN ONLY · %1$s</string>
+    <string name="driver_verdict_a6xx_title">SYSTEM VULKAN + NATIVE 540p RECOMMENDED · %1$s</string>
+    <string name="driver_verdict_a6xx_detail">Starts reliably with System Vulkan + Native 540p + Light Effects (30 FPS). Optional for Adreno 6xx: %1$s with Safe Mode (noubwc, nolrz) enabled.</string>
+
+    <string name="home_verdict_no_driver">No extra driver needed · System Vulkan + Native</string>
+    <string name="home_verdict_avoid_turnip">Use System Vulkan + Native (do not install Turnip)</string>
+    <string name="home_verdict_mali_system">System Vulkan only (Turnip not needed on Mali)</string>
+    <string name="home_verdict_a6xx_native">Recommended: Native 540p · 30 FPS · System Vulkan</string>
+    <string name="home_pill_apply_optimal">⚡ APPLY OPTIMAL DEVICE SETUP</string>
+
+    <string name="console_device_expect_verified">Developer-verified baseline (POCO F5 Pro / Adreno 730). Actual FPS still varies by scene and thermals.</string>
+    <string name="console_device_expect_optimal">High-tier GPU detected (unmeasured on this exact device). Recommended starting point: Native 720p.</string>
+    <string name="console_device_expect_recommended">Capable GPU detected (unmeasured on this exact device). Recommended starting point: Native 720p.</string>
+    <string name="console_device_expect_playable">Mid-range GPU detected (unmeasured on this exact device). Start with 30 FPS cap; heavy cutscenes may drop.</string>
+    <string name="console_device_expect_experimental">Experimental hardware class. Boots may run slowly; test 540p at 30 FPS first.</string>
+    <string name="console_device_expect_unsupported">Below minimum hardware spec. Smooth gameplay is not expected on this chip.</string>
+    <string name="console_device_next_launch_fmt">Next launch: %1$s → %2$s</string>
+    <string name="opt_planned_renderer">Next Launch Engine</string>
+
+    <string name="console_saves_overwrite_title">Replace existing saves?</string>
+    <string name="console_saves_overwrite_msg">This backup contains %2$d save file(s) and will replace %1$d existing file(s). If restoration fails, your current saves stay untouched.</string>
+    <string name="console_support_export_diag_btn">EXPORT CLEAN DIAGNOSTIC (.TXT)</string>
+    <string name="console_support_diag_exported">Sanitized diagnostic log exported cleanly.</string>
+    <string name="console_gd_disable_tu2">DISABLE TU2 PATCH (RETURN TO BASE 1.0)</string>
+    <string name="console_gd_disable_tu2_confirm">Rename default.xexp to default.xexp.disabled so Base 1.0 launches cleanly? Your saves, DLCs and default.xex will not be touched.</string>
+    <string name="console_gd_disable_tu2_done">TU2 patch disabled (default.xexp.disabled). Base 1.0 is now active.</string>
+    <string name="console_gd_disable_tu2_none">No active default.xexp patch was found in the game folder.</string>
+</resources>

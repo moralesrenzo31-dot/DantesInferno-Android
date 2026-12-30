@@ -14,11 +14,11 @@
     <string name="renderer_safe">Recuperación · %1$s · 540p · 30 FPS. Tus ajustes se conservan.</string>
     <string name="renderer_fallback">El modo nativo no arrancó. Se está usando %1$s.</string>
     <string name="tu_package_title">Este archivo actualiza el juego</string>
-    <string name="tu_package_help">Este paquete no se instala como extra. Si ya tienes default.xexp, usa la opción Instalar default.xexp en esta pantalla. Xbox Live no está disponible.</string>
+    <string name="tu_package_help">Este paquete actualiza el juego y no es un DLC extra. Selecciónalo desde Instalar actualización TU2 (.xexp / STFS / .zip) en esta pantalla. Xbox Live no está disponible.</string>
     <string name="rescue_next">Recuperación en el próximo inicio</string>
-    <string name="rescue_next_help">Si la pantalla queda negra, prueba el otro modo una vez con el controlador del sistema, 540p y 30 FPS. También se activa tras dos inicios interrumpidos. Conserva tus partidas.</string>
-    <string name="patch_select">Instalar default.xexp</string>
-    <string name="patch_guide">Elige el archivo default.xexp ya extraído de tu actualización TU2. Se añadirá a la carpeta activa si corresponde al juego. No se admiten paquetes completos. Xbox Live no está disponible.</string>
+    <string name="rescue_next_help">Si la pantalla queda negra, arranca una vez en modo seguro (controlador del sistema, 540p y 30 FPS). Mantiene el renderizador elegido manualmente y solo alterna modo en Automático. Conserva tus partidas.</string>
+    <string name="patch_select">Instalar actualización TU2 (.xexp / STFS / .zip)</string>
+    <string name="patch_guide">Elige el archivo default.xexp, el paquete STFS de Title Update 2 de Xbox 360 o un .zip que lo contenga. Se verificará contra tu default.xex base antes de instalarse. Xbox Live no está disponible.</string>
     <string name="patch_running">Sal de la partida antes de instalar la actualización.</string>
     <string name="patch_added">Archivo añadido. Al volver a iniciar el juego, comprueba si funciona con tu versión.</string>
     <string name="patch_exists">Ya existe un parche en esa carpeta. Se ha conservado.</string>

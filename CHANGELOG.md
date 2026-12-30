@@ -4,6 +4,29 @@ All notable releases of the **Dante's Inferno Native Android ARM64 Port** (Launc
 
 ---
 
+## `v1.0.31` (`versionCode 33` · `DI31`) · Console Launcher, Atomic Saves, TU2 Thunks, Surface Recovery & System Vulkan PSO Cache
+
+- **APK SHA-256 (`dantes_inferno_arm64.apk`):** `73945f65a74295a3551dea66e62b0283bf115a341feb02b9ba9ef0ed84d750e2` (`versionName = 1.0.31`, `versionCode = 33`, `40,799,529` bytes, 16 KiB ELF `LOAD` alignment on both `libdantes_inferno.so` and `libdantes_inferno_tu2.so`, matching v2 signing certificate for in-place upgrade over `v1.0.28`–`v1.0.30`).
+- **Audit Reliability & Data-Safety Fixes:**
+  - **Atomic Save Backup & Restore (`SaveBackupManager`):** strictly two-phase staging with full ZIP validation (`<=256` entries, `<=64 MB`, path/DLC isolation), conflict confirmation dialog, and full rollback on any failure so existing saves stay byte-identical if an archive is rejected.
+  - **Migration-Safe Fresh-Install Auto-Config (`DeviceAdvisor.initializeForInstall`):** runs legacy preference migrations *before* applying fresh-install hardware recommendations so `540p / 30 FPS` defaults (e.g. POCO X3 Pro, Helio G99) are not overwritten back to `720p / Auto`, while upgrades from `v1.0.30 r3` never overwrite existing user settings or custom Turnip profiles.
+  - **Side-Effect-Free Next-Launch Preview (`RendererSession.preview`):** fixes `DeviceAdvisor.matchesCurrentConfig` falsely treating `AUTO` as optimized when a learned fallback (`auto_working_* = XENOS`) or pending `RESCUE` targets a different renderer, and separates **requested vs planned/effective renderer & driver** across the launcher and Options UI without promising unmeasured FPS ranges.
+  - **`DI31` Session Diagnostics & Sanitized Export (`GameExitReport`, `DiagnosticExporter`):** replaces stale `DI30r3` marker with `DI31 sid=<hex> engine=... req=... eff=... drv=... edge=... profile=...` linked to `last_boot.log`, and adds **Export Clean Diagnostic (.txt)** in *Updates & Support* with personal paths redacted.
+- **TU2 Startup Fixes & Non-Destructive Rollback ([#4](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/4), [#11](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/11), [#17](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/17), [#19](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/19)):**
+  - Registers missing TU2 allocator and vtable thunks (`0x82531488`, `0x82531470`, `0x825B4998..E0`) validated against guest PPC instructions and removes the broken `sub_8295BDB8` (`_purecall` destructor) replay from `tu2_runtime_hooks.cpp`.
+  - Extends `PatchImport` to accept raw `default.xexp`, Xbox 360 STFS Title Update containers (`LIVE`/`PIRS`/`CON `), and `.zip` archives with exact SHA-1 validation, and adds 1-tap non-destructive **Disable TU2 Patch (Return to Base 1.0)** (`default.xexp` → `default.xexp.disabled`) protecting saves and DLCs.
+- **#18 REDMAGIC 9 Pro / Android 14 Native Surface Lifecycle & Visibility Diagnostics:**
+  - `renderer::ResumeSurface()` now returns real `bool` status; `SetAndroidSurfaceAttached(true)` no longer marks the surface attached when swapchain creation defers, and SDL retries foreground reattach every 500 ms.
+  - `VulkanDevice::PresentTexture` tracks consecutive null-backbuffer failures and runs bounded in-place swapchain recovery (`SuspendSurface` + `ResumeSurface`), while `Frame check` and `Watchdog VdSwap stall` log `guest`, `present`, `surf`, `pfail`, `audio`, and `muted` counters to `last_boot.log`.
+  - Keeps explicit `Native`/`Xenos` renderer selections in safe/rescue mode (alternating only in `AUTO`), and relaunches in a clean process (`RestartActivity.restartAndLaunchGame`) when starting a new session after an engine was loaded.
+- **#7 Xiaomi Pad 7, #12 POCO X3 Pro & #15/#16 Mali-G615 Improvements:**
+  - Clears `startup.lock` at frame 30 and on `SuspendSurface()` (when `g_frame >= 1`) so normal title-screen exits/backgrounding never wipe Qualcomm System Vulkan's `VkPipelineCache`, lowers async PSO save cooldown from 45 s to 20 s, and logs `Native PSO cache loaded=...` plus per-slow-frame `psoNew`/`psoMs`/`texNew`/`texMs` in `last_boot.log`.
+  - Updates `DeviceAdvisor` for Mali-G615 (`lowEndEffects = false` per `#15`/`#16`, `720p/30` on Dimensity 7300, `720p/Auto` on Dimensity 8350), adds optional `Mr. Purple T31 v1` hint for Adreno 732 (`#7`), and recommends Native `540p / 30 FPS / Light Effects / System Vulkan` for Adreno 640 (`#12`).
+- **4-Language Minimalist Console Launcher & Silent Update Check (`TitleActivity`, `SettingsActivity`, `AppUpdater`):** redesigned console UI in **English, Español, Português, and Русский** with non-intrusive GitHub release badge and 1-tap update dialog.
+- **Verification Status:** Base 1.0 rendering, Avarice, `SmokeGuard` r3 (white smoke `#6` resolved), audio, HUD, controls, saves, and DLC costumes verified on developer **POCO F5 Pro (`Adreno 730`)**. All external community device reports (`#4`, `#5`, `#7`, `#8`, `#10`, `#11`, `#12`, `#15`, `#16`, `#18`, `#19`) remain **pending retest on `v1.0.31`**.
+
+---
+
 ## `v1.0.30` (`r3` · `versionCode 32`) · Renderer recovery, `SmokeGuard` r3, TU2 `0xD02`, `default.xexp` & Android compatibility
 
 - **APK SHA-256 (`dantes_inferno_arm64.apk` · `1.0.30 r3`):** `3e2c5df3e98d1dbd3ca3d8df0bd973fa6348a8d7fbbbcb31b7f072e48bad219d` (`versionName = 1.0.30`, `versionCode = 32`, `40,657,724` bytes, 16 KiB ELF `LOAD` alignment on Base & TU2, matching `v1.0.29`/`v1.0.30` v2 signing certificate for in-place upgrade).

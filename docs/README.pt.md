@@ -14,7 +14,7 @@
 
 <p align="center">
   <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/latest">
-    <img src="https://img.shields.io/badge/⬇️_Baixar_Último_APK-v1.0.30_(ARM64)-B92C20?style=for-the-badge" alt="Baixar APK" />
+    <img src="https://img.shields.io/badge/⬇️_Baixar_Último_APK-v1.0.31_(ARM64)-B92C20?style=for-the-badge" alt="Baixar APK" />
   </a>
   <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/new/choose">
     <img src="https://img.shields.io/badge/🧪_Enviar_Seus_FPS-GitHub-D4A762?style=for-the-badge" alt="Enviar FPS" />
@@ -61,6 +61,14 @@ Diferente de emuladores tradicionais ou JIT, a recompilação estática traduz p
     </tr>
   </table>
 </p>
+
+---
+
+## ✨ Novidades da `v1.0.31` (`versionCode 33`)
+
+- **SHA-256 do APK (`dantes_inferno_arm64.apk`):** `73945f65a74295a3551dea66e62b0283bf115a341feb02b9ba9ef0ed84d750e2` (`40.799.529` bytes, alinhamento ELF `16 KiB` em Base e TU2, mesma assinatura v2 para atualização sem perder dados).
+- **Novo Launcher estilo console (4 idiomas), Meu Dispositivo, Backup Atômico de Saves e Diagnóstico Limpo:** guia de driver por GPU, autoconfiguração segura apenas em instalações novas (preservando ajustes e Turnip ao atualizar), backup/restauração `.zip` atômica com rollback em caso de erro e exportação limpa de diagnóstico (`DI31` + `sid=`).
+- **Correções TU2 (#4, #11, #17, #19) e recuperação de superfície/cache PSO (#18, #7, #12, #15, #16):** registra os thunks ausentes da TU2 (`0x82531488`, `0x82531470`, `0x825B4998..E0`), remove o replay inválido `sub_8295BDB8`, aceita STFS e `.zip` no instalador TU2, adiciona **Desativar patch TU2 (voltar para Base 1.0)** protegendo saves/DLCs, corrige reanexação da superfície Vulkan no Android 14 e preserva o `VkPipelineCache` no driver do sistema. Verificado no POCO F5 Pro; dispositivos externos seguem pendentes de confirmação.
 
 ---
 

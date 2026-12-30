@@ -16,9 +16,47 @@ final class RendererSession {
     private static final String ATTEMPTS = "renderer_attempts_30r3";
     private static final String LAST = "last_presented_30r3";
     private static final String GPU = "vulkan_gpu_30r3";
+
+    /** Side-effect-free description of what the next launch will request and run. */
+    static final class Plan {
+        final String engine;
+        final String driverKey;
+        final String learnedKey;
+        final String pendingKey;
+        final int requestedMode;     // AUTO, NATIVE, or XENOS
+        final int selectedRenderer;  // NATIVE or XENOS before attempt/rescue flip
+        final int plannedRenderer;   // NATIVE or XENOS that will actually be launched
+        final int previousFailures;
+        final boolean manualRescue;
+        final boolean safe;
+        final boolean tracked;
+        final boolean usingCustomDriver;
+        final boolean learnedFallback;
+
+        Plan(String engine, String driverKey, String learnedKey, String pendingKey,
+             int requestedMode, int selectedRenderer, int plannedRenderer,
+             int previousFailures, boolean manualRescue, boolean safe,
+             boolean tracked, boolean usingCustomDriver, boolean learnedFallback) {
+            this.engine = engine;
+            this.driverKey = driverKey;
+            this.learnedKey = learnedKey;
+            this.pendingKey = pendingKey;
+            this.requestedMode = requestedMode;
+            this.selectedRenderer = selectedRenderer;
+            this.plannedRenderer = plannedRenderer;
+            this.previousFailures = previousFailures;
+            this.manualRescue = manualRescue;
+            this.safe = safe;
+            this.tracked = tracked;
+            this.usingCustomDriver = usingCustomDriver;
+            this.learnedFallback = learnedFallback;
+        }
+    }
+
     private final SharedPreferences prefs;
     private final String key;
     private final int previous;
+    final int requestedMode;
     final boolean safe, nativeMode;
     private boolean armed;
     private final boolean tracked;
@@ -47,6 +85,11 @@ final class RendererSession {
         int mode = prefs(c).getInt(MODE, RendererPolicy.AUTO);
         return mode == RendererPolicy.NATIVE || mode == RendererPolicy.XENOS ? mode : RendererPolicy.AUTO;
     }
+    static String modeCode(int mode) {
+        if (mode == RendererPolicy.NATIVE) return "dante";
+        if (mode == RendererPolicy.XENOS) return "xenos";
+        return "auto";
+    }
     static String label(Context c, int mode) {
         return c.getResources().getStringArray(R.array.renderer_modes)[mode];
     }
@@ -57,24 +100,66 @@ final class RendererSession {
         edit.remove(PENDING).remove(ATTEMPTS);
     }
 
+    /** Resolves which native engine library the currently linked game directory uses. */
+    static String preferredEngine(Context c) {
+        try {
+            File gameDir = GameConfigManager.getGameDir(c);
+            if (gameDir != null && GameConfigManager.findMissingGameFile(gameDir) == null) {
+                XexInspector.Result res = XexInspector.inspectDirectory(gameDir);
+                if (res != null && res.mode != XexInspector.EngineMode.INVALID) {
+                    return res.nativeLibraryName();
+                }
+            }
+        } catch (Throwable ignored) {}
+        return XexInspector.LIB_BASE;
+    }
+
+    /**
+     * Pure read-only preview of the exact renderer/driver plan for the next launch.
+     * Never consumes RESCUE or edits any preference.
+     */
+    static Plan preview(Context c, String engine, boolean iso) {
+        SharedPreferences p = prefs(c);
+        final String resolvedEngine = (engine == null || engine.isEmpty()) ? XexInspector.LIB_BASE : engine;
+        final int mode = mode(c);
+        final boolean isAuto = (mode == RendererPolicy.AUTO);
+        final boolean turnipEnabled = GameConfigManager.isTurnipEnabled(c);
+        final String driver = turnipEnabled
+                ? "custom-" + GameConfigManager.getDriverName(c) : "system";
+        final String learnedKey = "auto_working_" + resolvedEngine + "/" + driver;
+        final int learnedVal = isAuto ? p.getInt(learnedKey, RendererPolicy.AUTO) : RendererPolicy.AUTO;
+        final int hardwareRec = hardware(c).recommended;
+        int selected = isAuto ? learnedVal : mode;
+        boolean learnedFallback = false;
+        if (selected != RendererPolicy.NATIVE && selected != RendererPolicy.XENOS) {
+            selected = hardwareRec;
+        } else if (isAuto && selected != hardwareRec) {
+            learnedFallback = true;
+        }
+        final String pendingKey = resolvedEngine + "/" + mode + "/" + selected + "/" + driver;
+        final boolean tracked = !iso;
+        final int previousFailures = tracked ? RendererPolicy.failures(p.getString(PENDING, null),
+                pendingKey, p.getInt(ATTEMPTS, 0)) : 0;
+        final boolean manualRescue = tracked && p.getBoolean(RESCUE, false);
+        final boolean safe = manualRescue || previousFailures >= 2;
+        final int planned = RendererPolicy.forAttempt(selected, safe ? 2 : previousFailures, isAuto);
+        return new Plan(resolvedEngine, driver, learnedKey, pendingKey,
+                mode, selected, planned, previousFailures, manualRescue, safe,
+                tracked, turnipEnabled && !safe, learnedFallback);
+    }
+
     RendererSession(Context c, String engine, boolean iso) {
         prefs = prefs(c);
-        final int mode = mode(c);
-        auto = mode == RendererPolicy.AUTO;
-        final String driver = GameConfigManager.isTurnipEnabled(c)
-                ? "custom-" + GameConfigManager.getDriverName(c) : "system";
-        learned = "auto_working_" + engine + "/" + driver;
-        int selected = auto ? prefs.getInt(learned, RendererPolicy.AUTO) : mode;
-        if (selected != RendererPolicy.NATIVE && selected != RendererPolicy.XENOS)
-            selected = hardware(c).recommended;
-        key = engine + "/" + mode + "/" + selected + "/" + driver;
-        tracked = !iso;
-        previous = tracked ? RendererPolicy.failures(prefs.getString(PENDING, null),
-                key, prefs.getInt(ATTEMPTS, 0)) : 0;
-        boolean manual = tracked && prefs.getBoolean(RESCUE, false);
-        safe = manual || previous >= 2;
-        if (manual) prefs.edit().remove(RESCUE).apply();
-        nativeMode = RendererPolicy.forAttempt(selected, safe ? 2 : previous) == RendererPolicy.NATIVE;
+        Plan plan = preview(c, engine, iso);
+        requestedMode = plan.requestedMode;
+        auto = plan.requestedMode == RendererPolicy.AUTO;
+        learned = plan.learnedKey;
+        key = plan.pendingKey;
+        tracked = plan.tracked;
+        previous = plan.previousFailures;
+        safe = plan.safe;
+        if (plan.manualRescue) prefs.edit().remove(RESCUE).apply();
+        nativeMode = plan.plannedRenderer == RendererPolicy.NATIVE;
     }
 
     // A marker is only armed during foreground startup, never during ISO extraction.

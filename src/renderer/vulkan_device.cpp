@@ -31,10 +31,14 @@
 
 #if defined(__ANDROID__)
 #include <android/log.h>
+namespace dantes {
+void WriteBootDiagnosticLine(const std::string& line);
+}  // namespace dantes
 #endif
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <vector>
 
@@ -63,6 +67,10 @@ struct VulkanDevice::Impl {
   uint32_t max_storage_buffer_range = UINT32_MAX;
   uint32_t max_per_stage_storage_buffers = 4;
   bool surface_suspended = false;
+  uint32_t consecutive_present_failures = 0;
+  uint32_t total_present_failures = 0;
+  uint32_t swapchain_recoveries = 0;
+  std::chrono::steady_clock::time_point last_recovery_attempt{};
 
   std::function<void(Diligent::ITextureView*)> before_present;
 
@@ -598,8 +606,42 @@ bool VulkanDevice::PresentTexture(Diligent::ITextureView* srv, uint32_t sync_int
   if (!rtv) {
     impl_->context->Flush();
     impl_->context->FinishFrame();
+    ++impl_->consecutive_present_failures;
+    ++impl_->total_present_failures;
+#if defined(__ANDROID__)
+    if (impl_->total_present_failures <= 3 || (impl_->total_present_failures % 60) == 0) {
+      __android_log_print(ANDROID_LOG_WARN, "DantesNative",
+                          "PresentTexture: null backbuffer (streak=%u total=%u recoveries=%u)",
+                          impl_->consecutive_present_failures, impl_->total_present_failures,
+                          impl_->swapchain_recoveries);
+      if (impl_->total_present_failures <= 3) {
+        dantes::WriteBootDiagnosticLine(
+            "PresentTexture: null backbuffer streak=" +
+            std::to_string(impl_->consecutive_present_failures) +
+            " total=" + std::to_string(impl_->total_present_failures));
+      }
+    }
+    const auto now = std::chrono::steady_clock::now();
+    const bool cooldown_elapsed =
+        impl_->swapchain_recoveries == 0 ||
+        (now - impl_->last_recovery_attempt) >= std::chrono::seconds(2);
+    if (impl_->consecutive_present_failures >= 3 && !impl_->surface_suspended &&
+        impl_->swapchain_recoveries < 6 && cooldown_elapsed) {
+      impl_->last_recovery_attempt = now;
+      ++impl_->swapchain_recoveries;
+      SuspendSurface();
+      const bool recovered = ResumeSurface();
+      __android_log_print(ANDROID_LOG_WARN, "DantesNative",
+                          "VulkanDevice: swapchain auto-recovery #%u ok=%d",
+                          impl_->swapchain_recoveries, recovered ? 1 : 0);
+      dantes::WriteBootDiagnosticLine(
+          "VulkanDevice: swapchain recovery #" + std::to_string(impl_->swapchain_recoveries) +
+          " ok=" + (recovered ? "1" : "0"));
+    }
+#endif
     return false;
   }
+  impl_->consecutive_present_failures = 0;
   var->Set(srv);
   auto* dsv = impl_->swapchain->GetDepthBufferDSV();
   impl_->context->SetRenderTargets(1, &rtv, dsv,
@@ -670,6 +712,10 @@ bool VulkanDevice::IsSurfaceReady() const {
   return impl_->initialized && impl_->swapchain != nullptr && !impl_->surface_suspended;
 }
 
+uint32_t VulkanDevice::PresentFailureCount() const {
+  return impl_->total_present_failures;
+}
+
 void VulkanDevice::SuspendSurface() {
   if (!impl_->initialized) return;
   impl_->surface_suspended = true;
@@ -732,6 +778,7 @@ bool VulkanDevice::ResumeSurface() {
     return false;
   }
   impl_->surface_suspended = false;
+  impl_->consecutive_present_failures = 0;
   const auto& actual_sc = impl_->swapchain->GetDesc();
   __android_log_print(ANDROID_LOG_INFO, "DantesNative",
                       "VulkanDevice::ResumeSurface recreated swapchain %ux%u preTransform=%u",
@@ -740,6 +787,7 @@ bool VulkanDevice::ResumeSurface() {
   return true;
 #else
   impl_->surface_suspended = false;
+  impl_->consecutive_present_failures = 0;
   return impl_->swapchain != nullptr;
 #endif
 }

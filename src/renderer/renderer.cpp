@@ -53,8 +53,10 @@
 namespace dantes {
 void NotifyNativeFramePresented() noexcept;
 void CountNativeBlit() noexcept;
+void CountNativePresentFailure() noexcept;
 void NoteSlowFrame(uint64_t frame, float ms, uint32_t draws, uint32_t resolves,
-                   uint64_t post_ps) noexcept;
+                   uint64_t post_ps, uint32_t pso_new, float pso_ms,
+                   uint32_t tex_new, float tex_ms) noexcept;
 void WriteBootDiagnosticLine(const std::string& line);
 void ReportHudSceneFrame(uint32_t draws, bool fullscreen_video) noexcept;
 }  // namespace dantes
@@ -1696,12 +1698,19 @@ void CreatePsoCache(const std::filesystem::path& path, const std::filesystem::pa
   ci.pCacheData = data.empty() ? nullptr : data.data();
   ci.CacheDataSize = uint32_t(data.size());
   g_device->RenderDevice()->CreatePipelineStateCache(ci, &g_pso_cache);
+  bool cache_reset = false;
   if (!g_pso_cache && !data.empty()) {
     // Another driver or GPU: start empty.
+    cache_reset = true;
     ci.pCacheData = nullptr;
     ci.CacheDataSize = 0;
     g_device->RenderDevice()->CreatePipelineStateCache(ci, &g_pso_cache);
   }
+#if defined(__ANDROID__)
+  dantes::WriteBootDiagnosticLine(fmt::format(
+      "Native PSO cache loaded={}B safe={} ok={} reset={}",
+      data.size(), int(g_safe_start), g_pso_cache ? 1 : 0, int(cache_reset)));
+#endif
   g_pso_cache_saved_time = std::chrono::steady_clock::now();
 }
 
@@ -2036,13 +2045,17 @@ void Stop() {
 
 void SuspendSurface() {
   std::lock_guard lock(g_mutex);
+  if (g_frame >= 1 && !g_startup_marker.empty()) {
+    std::error_code ec;
+    std::filesystem::remove(g_startup_marker, ec);
+  }
   SavePsoCacheAsyncLocked();
   if (g_device) g_device->SuspendSurface();
 }
 
-void ResumeSurface() {
+bool ResumeSurface() {
   std::lock_guard lock(g_mutex);
-  if (g_device) g_device->ResumeSurface();
+  return g_device ? g_device->ResumeSurface() : false;
 }
 
 void SavePsoCacheAsync() {
@@ -2752,8 +2765,15 @@ void AfterSwap(const CallArgs& a, const uint8_t* base, bool log_next_frame) {
     const float frame_ms = std::chrono::duration<float, std::milli>(now_slow - s_prev_slow_check).count();
     s_prev_slow_check = now_slow;
     const uint64_t post_ps = g_draw_renderer ? g_draw_renderer->TakeSlowFramePostPsHash() : 0;
+    const auto pso_stats = g_draw_renderer ? g_draw_renderer->TakeFrameCompileStats()
+                                           : DrawRenderer::FrameCompileStats{};
+    const auto tex_stats = g_texture_cache ? g_texture_cache->TakeFrameUploadStats()
+                                           : TextureCache::FrameUploadStats{};
     if (g_frame > 120 && frame_ms > 80.0f && frame_ms < 1000.0f) {
-      dantes::NoteSlowFrame(g_frame, frame_ms, g_swap_draws, g_swap_resolves, post_ps);
+      dantes::NoteSlowFrame(g_frame, frame_ms, g_swap_draws, g_swap_resolves, post_ps,
+                            pso_stats.pso_created, float(pso_stats.pso_us) * 0.001f,
+                            tex_stats.tex_created + tex_stats.tex_updated,
+                            float(tex_stats.tex_us) * 0.001f);
     }
   }
 #endif
@@ -2763,7 +2783,7 @@ void AfterSwap(const CallArgs& a, const uint8_t* base, bool log_next_frame) {
                    FrameDumpDirectory() / fmt::format("f{}_99_front.png", g_frame));
   }
   ++g_frame;
-  if (g_frame == 300 && !g_startup_marker.empty()) {
+  if (g_frame == 30 && !g_startup_marker.empty()) {
     std::error_code ec;
     std::filesystem::remove(g_startup_marker, ec);
   }
@@ -2796,6 +2816,7 @@ void AfterSwap(const CallArgs& a, const uint8_t* base, bool log_next_frame) {
       RecordNativePresent(uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
           std::chrono::steady_clock::now().time_since_epoch()).count()));
     } else {
+      dantes::CountNativePresentFailure();
       g_pace = {};
     }
 #else
@@ -2821,7 +2842,7 @@ void AfterSwap(const CallArgs& a, const uint8_t* base, bool log_next_frame) {
   // Persist new pipelines asynchronously on a low-priority thread (zero flash I/O stalls on render thread).
   if (g_render_stats.pipelines_created != g_pso_cache_saved_pipelines.load(std::memory_order_relaxed) &&
       std::chrono::steady_clock::now() - g_pso_cache_saved_time >
-          std::chrono::seconds(g_pso_cache_saved_pipelines.load(std::memory_order_relaxed) ? 45 : 12)) {
+          std::chrono::seconds(g_pso_cache_saved_pipelines.load(std::memory_order_relaxed) ? 20 : 10)) {
     SavePsoCacheAsyncLocked(true);
   }
   RequestOverlayFrame();

@@ -128,6 +128,9 @@ void FastGuestIdleSpinWaitFixed(uint32_t& spin_count) noexcept;
 void SignalSdlMainLoop() noexcept;
 uint64_t SnapshotSdlMainLoopEpoch() noexcept;
 void WaitSdlMainLoopSince(uint64_t seen_epoch, int timeout_ms) noexcept;
+#if defined(DANTES_TU2_BUILD)
+bool TryExecuteTu2UnresolvedThunk(uint32_t target, PPCContext& ctx, uint8_t* base) noexcept;
+#endif
 void SetSdlUiThreadId(pid_t tid) noexcept;
 bool IsSdlUiThread() noexcept;
 void SetAndroidSurfaceAttached(bool attached);
@@ -143,7 +146,7 @@ void InstallAndroidFaultHandler() noexcept;
 #if defined(DANTESINFERNO_NATIVE_RENDERER)
 namespace renderer {
 void SuspendSurface();
-void ResumeSurface();
+bool ResumeSurface();
 void SavePsoCacheAsync();
 }  // namespace renderer
 #endif
@@ -2125,7 +2128,14 @@ static void HookedQueueUserCallback(void* cond_thread, void* callback_fn) {
   SignalAlertableWaitersForThread(cond_thread);
 }
 
-static void SafeUnresolvedGuestFunctionTrap(PPCContext& ctx, uint8_t* /*base*/) {
+static void SafeUnresolvedGuestFunctionTrap(PPCContext& ctx, uint8_t* base) {
+#if defined(DANTES_TU2_BUILD)
+  if (::dantes::TryExecuteTu2UnresolvedThunk(ctx.last_indirect_target, ctx, base)) {
+    return;
+  }
+#else
+  (void)base;
+#endif
   const uint64_t hit = g_unresolved_trap_hits.fetch_add(1, std::memory_order_relaxed) + 1;
   if (hit <= 32 || (hit % 1000) == 0) {
     __android_log_print(ANDROID_LOG_WARN, "DantesTrap",
@@ -4256,7 +4266,7 @@ struct PersistentVkPipelineCacheState {
 };
 
 static PersistentVkPipelineCacheState g_vk_pipeline_cache;
-static std::atomic<uint64_t> g_vk_presents{0}, g_native_presents{0};
+static std::atomic<uint64_t> g_vk_presents{0}, g_native_presents{0}, g_native_present_failures{0};
 static std::atomic<uint32_t> g_vk_errors{0};
 static std::atomic<bool> g_present_tracking{false};
 
@@ -7091,6 +7101,21 @@ void LogStallDiagnostics() noexcept {
       g_vk_errors.load(std::memory_order_relaxed),
       g_gpu_fence_waiters.load(std::memory_order_relaxed),
       g_gpu_vblank_waiters.load(std::memory_order_relaxed));
+  static std::atomic<uint32_t> s_stall_boot_logs{0};
+  if (s_stall_boot_logs.fetch_add(1, std::memory_order_relaxed) < 4) {
+    WriteBootDiagnosticLine(fmt::format(
+        "Watchdog VdSwap stall vbAgeMs={:.0f} subAgeMs={:.0f} presAgeMs={:.0f} "
+        "surf={} paused={} muted={} vkErr={} pfail={} fenceW={} vbW={} audio={}",
+        vb_age_ms, sub_age_ms, pres_age_ms,
+        g_surface_attached.load(std::memory_order_relaxed) ? 1 : 0,
+        g_adpf.paused.load(std::memory_order_relaxed) ? 1 : 0,
+        g_audio_user_muted.load(std::memory_order_relaxed) ? 1 : 0,
+        g_vk_errors.load(std::memory_order_relaxed),
+        g_native_present_failures.load(std::memory_order_relaxed),
+        g_gpu_fence_waiters.load(std::memory_order_relaxed),
+        g_gpu_vblank_waiters.load(std::memory_order_relaxed),
+        g_mix_total.load(std::memory_order_relaxed)));
+  }
 }
 
 void SetAdpfTargetFps(int target_fps) noexcept {
@@ -7112,6 +7137,10 @@ bool PresentationActive() noexcept {
 }
 
 void CountNativeBlit() noexcept { g_native_presents.fetch_add(1, std::memory_order_relaxed); }
+void CountNativePresentFailure() noexcept { g_native_present_failures.fetch_add(1, std::memory_order_relaxed); }
+uint64_t NativePresentFailures() noexcept { return g_native_present_failures.load(std::memory_order_relaxed); }
+bool IsAndroidSurfaceAttached() noexcept { return g_surface_attached.load(std::memory_order_acquire); }
+bool IsAudioUserMuted() noexcept { return g_audio_user_muted.load(std::memory_order_relaxed); }
 uint64_t PresentedFrames() noexcept {
   return (IsXenosHostRenderingDisabled() ? g_native_presents : g_vk_presents).load(std::memory_order_relaxed);
 }
@@ -7199,15 +7228,18 @@ struct SlowFrameSample {
   uint64_t frame, post_ps;
   float ms;
   uint32_t draws, resolves;
+  uint32_t pso_new, tex_new;
+  float pso_ms, tex_ms;
 };
 static SlowFrameSample s_slow_sample{};
 static std::atomic<bool> s_slow_pending{false};
 static std::atomic<uint32_t> s_slow_count{0};
 void NoteSlowFrame(uint64_t frame, float ms, uint32_t draws, uint32_t resolves,
-                   uint64_t post_ps) noexcept {
+                   uint64_t post_ps, uint32_t pso_new, float pso_ms,
+                   uint32_t tex_new, float tex_ms) noexcept {
   s_slow_count.fetch_add(1, std::memory_order_relaxed);
   if (s_slow_pending.load(std::memory_order_acquire)) return;
-  s_slow_sample = {frame, post_ps, ms, draws, resolves};
+  s_slow_sample = {frame, post_ps, ms, draws, resolves, pso_new, tex_new, pso_ms, tex_ms};
   s_slow_pending.store(true, std::memory_order_release);
 }
 
@@ -7247,9 +7279,11 @@ void LogVulkanStageProfile(uint64_t window_frames, int64_t window_ms) noexcept {
     s_slow_pending.store(false, std::memory_order_release);
     ++slow_reports;
     WriteBootDiagnosticLine(fmt::format(
-        "NATIVE-SLOW f={} ms={:.1f} draws={} resolves={} lowFx={} postDepthPS=0x{:016X} "
+        "NATIVE-SLOW f={} ms={:.1f} draws={} resolves={} psoNew={} psoMs={:.1f} "
+        "texNew={} texMs={:.1f} lowFx={} postDepthPS=0x{:016X} "
         "over80={} frames={} windowMs={} waitMaxMs={:.1f} presentMaxMs={:.1f} gpuMaxMs={:.1f}",
         sample.frame, sample.ms, sample.draws, sample.resolves,
+        sample.pso_new, sample.pso_ms, sample.tex_new, sample.tex_ms,
         int(rex::cvar::Query<bool>("dante_low_end_effects")), sample.post_ps, count,
         window_frames, window_ms, wait_max_ns * 1e-6, pres_max_ns * 1e-6, gpu_hw_max_ns * 1e-6));
   }
@@ -7477,14 +7511,32 @@ void SetAndroidSurfaceAttached(bool attached) {
                         "Detached %s surface cleanly for background/surfaceDestroyed",
                         native_renderer ? "DiligentCore" : "VulkanPresenter");
   } else {
+    bool resumed = true;
 #if defined(DANTESINFERNO_NATIVE_RENDERER)
     if (native_renderer) {
-      renderer::ResumeSurface();
+      resumed = renderer::ResumeSurface();
     } else
 #endif
     {
       win->SetPresenter(pres);
       win->RequestPaint();
+    }
+    if (!resumed) {
+      {
+        std::lock_guard<std::mutex> lk(g_surface_lifecycle_mutex);
+        g_surface_attached.store(false, std::memory_order_release);
+        g_surface_reattach_requested.store(false, std::memory_order_release);
+        g_surface_lifecycle_cv.notify_all();
+      }
+      static std::atomic<uint32_t> s_defer_logs{0};
+      const uint32_t n = s_defer_logs.fetch_add(1, std::memory_order_relaxed);
+      if (n < 5) {
+        __android_log_print(ANDROID_LOG_WARN, "DantesLifecycle",
+                            "Deferred DiligentCore surface reattach #%u (ANativeWindow/swapchain not ready)",
+                            n + 1);
+        WriteBootDiagnosticLine("Surface reattach deferred #" + std::to_string(n + 1));
+      }
+      return;
     }
     {
       std::lock_guard<std::mutex> lk(g_surface_lifecycle_mutex);

@@ -488,6 +488,8 @@ struct DrawRenderer::Impl {
   uint64_t stage_index_ns = 0;
   uint64_t stage_texture_ns = 0;
   uint64_t stage_vk_draw_ns = 0;
+  uint32_t frame_pso_created = 0;
+  uint64_t frame_pso_us = 0;
 
   ~Impl() {
     // Wait for GPU before destroying raw external VkBuffer / VkDeviceMemory allocations.
@@ -1054,13 +1056,13 @@ Pipeline* DrawRenderer::Impl::CreatePipeline(const PipelineKey& key,
                                           const StoredDraw* record) {
   if (storage && record) storage->AddPipeline(*record);
   Pipeline& p = pipelines[key];
-#if defined(__ANDROID__)
   const auto pso_start = std::chrono::steady_clock::now();
-#endif
   p.pso = CreatePso(key, shaders);
-#if defined(__ANDROID__)
   const auto pso_us = std::chrono::duration_cast<std::chrono::microseconds>(
       std::chrono::steady_clock::now() - pso_start).count();
+  ++frame_pso_created;
+  if (pso_us > 0) frame_pso_us += uint64_t(pso_us);
+#if defined(__ANDROID__)
   if (pso_us >= 8000)
     __android_log_print(ANDROID_LOG_INFO, "DantesNative",
                         "PSO slow frame=%llu us=%lld", (unsigned long long)frame, (long long)pso_us);
@@ -2181,6 +2183,13 @@ DrawRenderer::StageTimersNs DrawRenderer::TakeStageTimersNs() {
                     impl_->stage_vk_draw_ns};
   impl_->stage_upload_ns = impl_->stage_index_ns = impl_->stage_texture_ns =
       impl_->stage_vk_draw_ns = 0;
+  return out;
+}
+
+DrawRenderer::FrameCompileStats DrawRenderer::TakeFrameCompileStats() noexcept {
+  FrameCompileStats out{impl_->frame_pso_created, impl_->frame_pso_us};
+  impl_->frame_pso_created = 0;
+  impl_->frame_pso_us = 0;
   return out;
 }
 

@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="console_menu_play">INICIAR JUEGO</string>
+    <string name="console_menu_resume">REANUDAR</string>
+    <string name="console_menu_game_data">DATOS Y PARTIDAS</string>
+    <string name="console_menu_my_device">MI DISPOSITIVO</string>
+    <string name="console_menu_options">OPCIONES</string>
+    <string name="console_menu_updates_support">ACTUALIZACIONES Y SOPORTE</string>
+
+    <string name="console_last_played_fmt">Jugado por última vez · %1$s</string>
+    <string name="console_last_played_never">Toca para iniciar</string>
+    <string name="console_ready_badge">LISTO PARA JUGAR</string>
+    <string name="console_paused_badge">PAUSADO EN SEGUNDO PLANO</string>
+    <string name="console_setup_badge">FALTAN DATOS DEL JUEGO</string>
+    <string name="console_update_available_pill">ACTUALIZACIÓN DISPONIBLE · %1$s</string>
+
+    <string name="console_hint_play">Inicia Dante\'s Inferno con tu configuración actual de gráficos y driver.</string>
+    <string name="console_hint_game_data">Gestiona carpeta o ISO, partidas guardadas, parche TU2, DLC y caché de shaders.</string>
+    <string name="console_hint_my_device">Consulta el hardware detectado, rendimiento estimado y ajustes recomendados.</string>
+    <string name="console_hint_options">Ajusta gráficos, drivers GPU, controles táctiles e idiomas.</string>
+    <string name="console_hint_updates">Busca nuevas versiones en GitHub, reporta fallos o revisa el registro.</string>
+    <string name="console_btn_back">VOLVER</string>
+    <string name="console_btn_select">SELECCIONAR</string>
+
+    <string name="console_gd_change_source">CAMBIAR CARPETA / ISO</string>
+    <string name="console_gd_saves">PARTIDAS GUARDADAS</string>
+    <string name="console_gd_tu2_patch">ACTUALIZACIÓN TU2 (.xexp / STFS / .zip)</string>
+    <string name="console_gd_dlc">CONTENIDO DLC</string>
+    <string name="console_gd_clear_cache">LIMPIAR CACHÉ DE SHADERS</string>
+    <string name="console_gd_storage_used">%1$.2f GB datos del juego</string>
+    <string name="console_gd_storage_free">%1$.2f GB libres</string>
+    <string name="console_gd_edition_ready">JUEGO LISTO · %1$s</string>
+    <string name="console_gd_edition_missing">CARPETA DEL JUEGO NO VINCULADA</string>
+    <string name="console_gd_cache_dlc_summary">Caché de shaders: %1$.1f MB · DLC: %2$d</string>
+
+    <string name="console_saves_breadcrumb">DATOS DEL JUEGO / %1$d GUARDADAS</string>
+    <string name="console_saves_export_all">EXPORTAR TODAS LAS PARTIDAS (.ZIP)</string>
+    <string name="console_saves_import">IMPORTAR PARTIDAS (.ZIP)</string>
+    <string name="console_saves_empty">Aún no hay partidas guardadas. Inicia el juego para crear tu primera partida.</string>
+    <string name="console_saves_hint">Exporta solo tus partidas de Xbox 360 (00000001). Nunca toca DLC ni archivos del juego.</string>
+    <string name="console_saves_exported_toast">Se exportaron %1$d archivo(s) de partida a ZIP.</string>
+    <string name="console_saves_none_to_export">Aún no hay partidas guardadas para exportar.</string>
+    <string name="console_saves_imported_toast">Se restauraron %1$d archivo(s) de partida correctamente.</string>
+    <string name="console_saves_import_empty">No se encontraron partidas válidas de Dante\'s Inferno (454108CF/00000001) en ese ZIP.</string>
+    <string name="console_saves_io_error">Error al respaldar partidas: %1$s</string>
+
+    <string name="console_device_hardware_title">HARDWARE DETECTADO</string>
+    <string name="console_device_recommended_title">CONFIGURACIÓN RECOMENDADA</string>
+    <string name="console_device_tier_optimal">ÓPTIMO</string>
+    <string name="console_device_tier_recommended">RECOMENDADO</string>
+    <string name="console_device_tier_playable">JUGABLE</string>
+    <string name="console_device_tier_experimental">EXPERIMENTAL</string>
+    <string name="console_device_tier_unsupported">POR DEBAJO DEL MÍNIMO</string>
+    <string name="console_device_specs_fmt">Equipo: %1$s\nSoC: %2$s\nGPU: %3$s\nRAM: %4$.1f GB · Android %5$s · Vulkan 1.1: %6$s</string>
+    <string name="console_device_yes">Sí</string>
+    <string name="console_device_no">No</string>
+    <string name="console_device_fps_estimate_fmt">Rango estimado: ~%1$d–%2$d FPS (varía según combate y temperatura)</string>
+    <string name="console_device_system_rec_fmt">Vulkan del sistema (Base): %1$s · %2$s · %3$s</string>
+    <string name="console_device_turnip_optional">Driver Turnip: Opcional. Vulkan del sistema funciona bien; también puedes probar Mesa Turnip v25–v27 (con nolrz).</string>
+    <string name="console_device_turnip_avoid">Driver Turnip: NO recomendado en Adreno 750/8xx (causa pantalla negra). Usa Vulkan del sistema + Nativo.</string>
+    <string name="console_device_turnip_compat">Driver Turnip: Opcional en Adreno 6xx. Si usas Turnip, activa Modo Seguro (noubwc, nolrz) en Drivers.</string>
+    <string name="console_device_turnip_mali">Driver Turnip: No compatible con Mali / GPUs no Adreno. Mantén Vulkan del sistema.</string>
+    <string name="console_device_apply_btn">APLICAR CONFIGURACIÓN RECOMENDADA</string>
+    <string name="console_device_open_drivers_btn">AJUSTES DE DRIVERS</string>
+    <string name="console_device_applied_toast">Configuración recomendada aplicada para %1$s.</string>
+    <string name="console_device_autoconfigured_toast">Configurado automáticamente para tu equipo: %1$s.</string>
+
+    <string name="console_updates_current_fmt">Versión instalada: v%1$s</string>
+    <string name="console_updates_checking">Comprobando lanzamientos en GitHub…</string>
+    <string name="console_updates_uptodate_fmt">Estás al día (última versión: %1$s).</string>
+    <string name="console_updates_available_fmt">Nueva actualización disponible: %1$s</string>
+    <string name="console_updates_offline">Sin conexión o no disponible. Toca Buscar actualizaciones para reintentar.</string>
+    <string name="console_updates_check_btn">BUSCAR ACTUALIZACIONES</string>
+    <string name="console_updates_download_btn">DESCARGAR E INSTALAR</string>
+    <string name="console_support_github_btn">ABRIR REPOSITORIO EN GITHUB</string>
+    <string name="console_support_issues_btn">REPORTAR UN FALLO (GITHUB)</string>
+    <string name="console_support_log_fmt">Ruta del registro de diagnóstico:\n%1$s</string>
+
+    <string name="console_exit_confirm_title">¿Salir del launcher?</string>
+    <string name="console_exit_confirm_msg">¿Cerrar el launcher de Dante\'s Inferno ahora?</string>
+    <string name="console_exit_btn">Salir</string>
+
+    <string name="console_time_just_now">hace un momento</string>
+    <string name="console_time_mins_ago">hace %1$d min</string>
+    <string name="console_time_hours_ago">hace %1$d h</string>
+    <string name="console_time_days_ago">hace %1$d días</string>
+
+    <!-- Opciones minimalistas estilo consola y guía exacta de drivers por GPU -->
+    <string name="opt_btn_auto_adjust">⚡ AUTO-AJUSTAR</string>
+    <string name="opt_btn_restart_short">↺ REINICIAR</string>
+    <string name="opt_tab_display">PANTALLA</string>
+    <string name="opt_tab_graphics">GRÁFICOS</string>
+    <string name="opt_tab_drivers">DRIVERS</string>
+    <string name="opt_tab_controls">CONTROLES</string>
+    <string name="opt_tab_files">ARCHIVOS</string>
+    <string name="opt_tab_advanced">AVANZADO</string>
+    <string name="opt_footer_change">‹ › CAMBIAR</string>
+    <string name="opt_footer_save_back">← GUARDAR Y VOLVER</string>
+    <string name="opt_pill_auto_optimized">AUTO-OPTIMIZADO</string>
+    <string name="opt_pill_custom">PERSONALIZADO</string>
+    <string name="opt_state_on">Activado</string>
+    <string name="opt_state_off">Desactivado</string>
+    <string name="opt_resolution">Resolución</string>
+    <string name="opt_fps_target">Meta de FPS</string>
+    <string name="opt_aspect_ratio">Proporción de pantalla</string>
+    <string name="opt_fps_counter">Contador de FPS</string>
+    <string name="opt_fps_opacity">Opacidad del contador</string>
+    <string name="opt_launcher_lang">Idioma del launcher</string>
+    <string name="opt_game_lang">Idioma dentro del juego</string>
+    <string name="opt_quick_profile">Perfil rápido</string>
+    <string name="opt_light_effects">Efectos ligeros (Mali / Gama media)</string>
+    <string name="opt_present_effect">Filtro de imagen</string>
+    <string name="opt_anisotropic">Filtrado anisotrópico</string>
+    <string name="opt_active_driver">Driver GPU activo</string>
+    <string name="opt_install_turnip">Instalar driver Turnip personalizado</string>
+    <string name="opt_restore_system_driver">Usar driver Vulkan del sistema</string>
+    <string name="opt_auto_hide_hud">Ocultar HUD en videos e inactividad</string>
+    <string name="opt_camera_sensitivity">Sensibilidad de cámara táctil</string>
+    <string name="opt_reset_hud">Restablecer posición del HUD</string>
+    <string name="opt_install_dlc_file">Instalar archivo(s) DLC</string>
+    <string name="opt_install_dlc_folder">Instalar carpeta DLC</string>
+    <string name="opt_manage_dlc">Gestionar DLC instalados</string>
+    <string name="opt_shader_threads">Hilos de compilación de shaders</string>
+    <string name="opt_vulkan_present">Modo de presentación Vulkan</string>
+
+    <string name="driver_verdict_none_needed_title">NO NECESITAS INSTALAR DRIVER · %1$s</string>
+    <string name="driver_verdict_optional_detail">Tu GPU funciona excelente sin instalar nada con el driver Vulkan del sistema en modo Nativo. Opcional si deseas probar otro driver: %1$s.</string>
+    <string name="driver_verdict_avoid_title">NO INSTALES TURNIP EN ESTA GPU · %1$s</string>
+    <string name="driver_verdict_mali_title">USA SOLO VULKAN DEL SISTEMA · %1$s</string>
+    <string name="driver_verdict_a6xx_title">RECOMENDADO: VULKAN DEL SISTEMA + NATIVO 540p · %1$s</string>
+    <string name="driver_verdict_a6xx_detail">Arranca estable con Vulkan del sistema + Nativo 540p + Efectos ligeros (30 FPS). Opcional para Adreno 6xx: %1$s activando el Modo Seguro (noubwc, nolrz).</string>
+
+    <string name="home_verdict_no_driver">No necesitas driver · Vulkan del sistema + Nativo</string>
+    <string name="home_verdict_avoid_turnip">Usa Vulkan del sistema + Nativo (no instales Turnip)</string>
+    <string name="home_verdict_mali_system">Solo Vulkan del sistema (no necesitas Turnip en Mali)</string>
+    <string name="home_verdict_a6xx_native">Recomendado: Nativo 540p · 30 FPS · Vulkan del sistema</string>
+    <string name="home_pill_apply_optimal">⚡ APLICAR AJUSTE ÓPTIMO PARA TU EQUIPO</string>
+
+    <string name="console_device_expect_verified">Referencia verificada en dispositivo de pruebas (POCO F5 Pro / Adreno 730). Los FPS reales varían según escena y temperatura.</string>
+    <string name="console_device_expect_optimal">GPU de gama alta detectada (sin medición en este modelo exacto). Punto de partida recomendado: Nativo 720p.</string>
+    <string name="console_device_expect_recommended">GPU capaz detectada (sin medición en este modelo exacto). Punto de partida recomendado: Nativo 720p.</string>
+    <string name="console_device_expect_playable">GPU de gama media detectada (sin medición en este modelo exacto). Empieza con límite de 30 FPS; cinemáticas exigentes pueden bajar.</string>
+    <string name="console_device_expect_experimental">Hardware experimental. Puede correr lento; prueba primero 540p a 30 FPS.</string>
+    <string name="console_device_expect_unsupported">Por debajo del requisito mínimo. No se espera rendimiento fluido en este chip.</string>
+    <string name="console_device_next_launch_fmt">Próximo inicio: %1$s → %2$s</string>
+    <string name="opt_planned_renderer">Motor del próximo inicio</string>
+
+    <string name="console_saves_overwrite_title">¿Reemplazar partidas existentes?</string>
+    <string name="console_saves_overwrite_msg">Este respaldo contiene %2$d archivo(s) y reemplazará %1$d archivo(s) actual(es). Si falla la restauración, tus partidas originales quedan intactas.</string>
+    <string name="console_support_export_diag_btn">EXPORTAR DIAGNÓSTICO LIMPIO (.TXT)</string>
+    <string name="console_support_diag_exported">Registro de diagnóstico limpio exportado correctamente.</string>
+    <string name="console_gd_disable_tu2">DESACTIVAR PARCHE TU2 (VOLVER A BASE 1.0)</string>
+    <string name="console_gd_disable_tu2_confirm">¿Renombrar default.xexp a default.xexp.disabled para volver a Base 1.0? Tus partidas, DLC y default.xex permanecerán intactos.</string>
+    <string name="console_gd_disable_tu2_done">Parche TU2 desactivado (default.xexp.disabled). Base 1.0 está activa.</string>
+    <string name="console_gd_disable_tu2_none">No se encontró ningún parche default.xexp activo en la carpeta del juego.</string>
+</resources>

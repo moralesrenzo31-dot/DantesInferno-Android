@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstring>
 #include <exception>
 #include <memory>
@@ -358,6 +359,9 @@ struct TextureCache::Impl {
   uint64_t layout_hits = 0;
   uint64_t generation = 1;
   uint64_t resolve_epoch = 1;
+  uint32_t frame_tex_created = 0;
+  uint32_t frame_tex_updated = 0;
+  uint64_t frame_tex_us = 0;
 
   // Per-frame direct-mapped lookup cache: 100% bit-exact because frame + resolve_epoch
   // invalidate whenever a new frame starts, any Resolve runs, or any texture is evicted.
@@ -934,6 +938,7 @@ struct TextureCache::Impl {
       target_fmt = DecodedBcFormat(host.format);
     }
 
+    const auto upload_t0 = std::chrono::steady_clock::now();
     if (!entry.texture) {
       dl::TextureDesc desc;
       desc.Name = name;
@@ -957,6 +962,7 @@ struct TextureCache::Impl {
       }
       entry.bytes = total_bytes;
       entry.mip_skip = first_mip;
+      ++frame_tex_created;
     } else {
       size_t index = 0;
       for (uint32_t slice = 0; slice < levels.array_size; ++slice) {
@@ -968,7 +974,11 @@ struct TextureCache::Impl {
                                  dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         }
       }
+      ++frame_tex_updated;
     }
+    const auto upload_us = std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now() - upload_t0).count();
+    if (upload_us > 0) frame_tex_us += uint64_t(upload_us);
     ++uploads;
     uploaded_bytes += total_bytes;
     return true;
@@ -1022,6 +1032,14 @@ dl::ITextureView* TextureCache::GetView3D(const uint32_t fetch_dwords[6], const 
 void TextureCache::ForgetTexture(dl::ITexture* texture) { impl_->ForgetTexture(texture); }
 void TextureCache::NotifyResolve() { ++impl_->resolve_epoch; }
 uint64_t TextureCache::Generation() const { return impl_->generation; }
+
+TextureCache::FrameUploadStats TextureCache::TakeFrameUploadStats() noexcept {
+  FrameUploadStats out{impl_->frame_tex_created, impl_->frame_tex_updated, impl_->frame_tex_us};
+  impl_->frame_tex_created = 0;
+  impl_->frame_tex_updated = 0;
+  impl_->frame_tex_us = 0;
+  return out;
+}
 
 dl::ITextureView* TextureCache::Impl::View2D(const uint32_t fetch_dwords[6], const uint8_t* base,
                                              uint64_t frame, char* source, bool is_signed) {

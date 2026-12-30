@@ -14,11 +14,11 @@
     <string name="renderer_safe">Восстановление · %1$s · 540p · 30 кадров/с. Настройки сохранены.</string>
     <string name="renderer_fallback">Не удалось запустить нативный режим. Выбран режим %1$s.</string>
     <string name="tu_package_title">Это обновление игры</string>
-    <string name="tu_package_help">Этот пакет нельзя установить как дополнение. Если файл default.xexp уже извлечён, выберите «Установить default.xexp» на этом экране. Xbox Live недоступен.</string>
+    <string name="tu_package_help">Этот пакет обновляет игру, а не является дополнением. Выберите его в «Установить обновление TU2 (.xexp / STFS / .zip)» на этом экране. Xbox Live недоступен.</string>
     <string name="rescue_next">Восстановление при следующем запуске</string>
-    <string name="rescue_next_help">Если экран чёрный, один раз запустите другой режим с системным драйвером, 540p и 30 кадрами/с. Срабатывает и после двух прерванных запусков. Сохранения остаются на месте.</string>
-    <string name="patch_select">Установить default.xexp</string>
-    <string name="patch_guide">Выберите файл default.xexp, уже извлечённый из обновления TU2. Если файл подходит, он будет добавлен в папку игры. Полные пакеты не поддерживаются. Xbox Live недоступен.</string>
+    <string name="rescue_next_help">При чёрном экране один раз запускает безопасный режим (системный драйвер, 540p, 30 кадров/с). Сохраняет выбранный вручную рендерер и переключает режим только в режиме Авто. Сохранения не затрагиваются.</string>
+    <string name="patch_select">Установить обновление TU2 (.xexp / STFS / .zip)</string>
+    <string name="patch_guide">Выберите файл default.xexp, пакет STFS обновления Title Update 2 для Xbox 360 или .zip-архив с ним. Перед установкой проверяется совместимость с базовым default.xex. Xbox Live недоступен.</string>
     <string name="patch_running">Перед установкой выйдите из игры.</string>
     <string name="patch_added">Файл добавлен. Запустите игру и проверьте обновление.</string>
     <string name="patch_exists">В папке уже есть обновление. Файл сохранён без изменений.</string>

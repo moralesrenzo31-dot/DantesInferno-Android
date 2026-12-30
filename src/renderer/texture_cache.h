@@ -79,6 +79,13 @@ class TextureCache {
   };
   Counts GetCounts() const;
 
+  struct FrameUploadStats {
+    uint32_t tex_created = 0;
+    uint32_t tex_updated = 0;
+    uint64_t tex_us = 0;
+  };
+  FrameUploadStats TakeFrameUploadStats() noexcept;
+
   void LogStats();
   std::string DebugSummary() const;
 

@@ -112,6 +112,12 @@ class DrawRenderer {
   };
   StageTimersNs TakeStageTimersNs();
 
+  struct FrameCompileStats {
+    uint32_t pso_created = 0;
+    uint64_t pso_us = 0;
+  };
+  FrameCompileStats TakeFrameCompileStats() noexcept;
+
  private:
   bool DrawUnchecked(const rex::graphics::RegisterFile& regs, const TranslatedShaders& shaders,
                      const DrawTargets& targets, const uint8_t* base, bool log,

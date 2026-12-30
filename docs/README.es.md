@@ -14,7 +14,7 @@
 
 <p align="center">
   <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/latest">
-    <img src="https://img.shields.io/badge/⬇️_Descargar_Último_APK-v1.0.30_(ARM64)-B92C20?style=for-the-badge" alt="Descargar APK" />
+    <img src="https://img.shields.io/badge/⬇️_Descargar_Último_APK-v1.0.31_(ARM64)-B92C20?style=for-the-badge" alt="Descargar APK" />
   </a>
   <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/new/choose">
     <img src="https://img.shields.io/badge/🧪_Reportar_Tus_FPS-GitHub-D4A762?style=for-the-badge" alt="Reportar FPS" />
@@ -61,6 +61,15 @@ A diferencia de los emuladores tradicionales o JIT, la recompilación estática 
     </tr>
   </table>
 </p>
+
+---
+
+## ✨ Novedades de `v1.0.31` (`versionCode 33`)
+
+- **SHA-256 del APK (`dantes_inferno_arm64.apk`):** `73945f65a74295a3551dea66e62b0283bf115a341feb02b9ba9ef0ed84d750e2` (`40,799,529` bytes, alineación ELF `16 KiB` en Base y TU2, misma firma v2 para actualizar sin borrar datos).
+- **Launcher minimalista estilo consola (4 idiomas), Mi Dispositivo, Respaldo Atómico de Partidas y Diagnóstico Limpio:** nueva interfaz con guía por GPU, autoajuste seguro solo en instalaciones limpias (sin tocar perfiles ni drivers Turnip al actualizar), separación explícita de motor pedido vs planificado/efectivo, respaldo/restauración `.zip` atómica con rollback ante errores y botón **Exportar diagnóstico limpio (.txt)** (`DI31` con `sid=` compartido y rutas privadas redactadas).
+- **Correcciones TU2 ([#4](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/4), [#11](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/11), [#17](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/17), [#19](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/19)):** registra los thunks faltantes de TU2 (`PhysicalAllocator::Alloc` `0x82531488`, `0x82531470`, `0x825B4998..E0`), elimina la llamada errónea a `sub_8295BDB8`, acepta contenedores STFS y `.zip` en `PatchImport` y añade **Desactivar parche TU2 (volver a Base 1.0)** sin tocar partidas ni DLCs.
+- **Recuperación de superficie nativa, relanzamiento limpio y caché PSO ([#18](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/18), [#7](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/7), [#12](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/12), [#15](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/15), [#16](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/16)):** corrige reanclaje diferido de superficie y auto-recuperación de swapchain en Android 14, mantiene el renderizador elegido manualmente en modo seguro, evita borrados prematuros del caché `VkPipelineCache` en Vulkan del sistema, añade atribución `psoNew`/`texNew` en `NATIVE-SLOW`, ajusta Mali-G615 a `Efectos ligeros = OFF` y recomienda Nativo 540p/30 en Adreno 640 (`#12`). Verificado en POCO F5 Pro; los reportes externos siguen pendientes de confirmación en sus equipos.
 
 ---
 

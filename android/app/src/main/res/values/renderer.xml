@@ -14,11 +14,11 @@
     <string name="renderer_safe">Recovery · %1$s · 540p · 30 FPS. Your settings are unchanged.</string>
     <string name="renderer_fallback">Native could not start. Now using %1$s.</string>
     <string name="tu_package_title">This file updates the game</string>
-    <string name="tu_package_help">This update is not an extra. If you have the extracted default.xexp file, use Install default.xexp on this screen. Xbox Live is unavailable.</string>
+    <string name="tu_package_help">This update is not a DLC extra. Select it from Install TU2 Update (.xexp / STFS / .zip) on this screen. Xbox Live is unavailable.</string>
     <string name="rescue_next">Recovery on next launch</string>
-    <string name="rescue_next_help">For a black screen, try the other mode once with the system driver, 540p and 30 FPS. Also runs after two interrupted starts. Your saves stay in place.</string>
-    <string name="patch_select">Install default.xexp</string>
-    <string name="patch_guide">Select the default.xexp file already extracted from your TU2 update. It will be added to the active game folder if it matches. Full update packages are not supported. Xbox Live is unavailable.</string>
+    <string name="rescue_next_help">For a black screen, starts once in safe mode (system driver, 540p, 30 FPS). Keeps your selected renderer when set manually, or tries the alternate mode when set to Automatic. Your saves stay in place.</string>
+    <string name="patch_select">Install TU2 Update (.xexp / STFS / .zip)</string>
+    <string name="patch_guide">Select your TU2 default.xexp, Xbox 360 STFS Title Update package, or a .zip containing either. It will be verified against your base default.xex before installing. Xbox Live is unavailable.</string>
     <string name="patch_running">Exit the game before installing an update.</string>
     <string name="patch_added">File added. Start the game to check whether the update works with your copy.</string>
     <string name="patch_exists">The game folder already has a patch. It was left in place.</string>

@@ -14,7 +14,7 @@
 
 <p align="center">
   <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/latest">
-    <img src="https://img.shields.io/badge/⬇️_Download_Latest_APK-v1.0.30_(ARM64)-B92C20?style=for-the-badge" alt="Download Latest APK" />
+    <img src="https://img.shields.io/badge/⬇️_Download_Latest_APK-v1.0.31_(ARM64)-B92C20?style=for-the-badge" alt="Download Latest APK" />
   </a>
   <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/new/choose">
     <img src="https://img.shields.io/badge/🧪_Report_Your_Device_FPS-GitHub-D4A762?style=for-the-badge" alt="Report Your Device FPS" />
@@ -61,6 +61,24 @@ Unlike traditional emulators or JIT runtimes, static recompilation translates th
     </tr>
   </table>
 </p>
+
+---
+
+## ✨ What's New in `v1.0.31` (`versionCode 33`)
+
+- **APK SHA-256 (`dantes_inferno_arm64.apk`):** `73945f65a74295a3551dea66e62b0283bf115a341feb02b9ba9ef0ed84d750e2` (`40,799,529` bytes, `16 KiB` ELF alignment on Base & TU2, same v2 signing key for in-place upgrade over `v1.0.28`–`v1.0.30`).
+- **Redesigned 4-Language Minimalist Console Launcher & Hardware Advisor (`DeviceAdvisor`, `SaveBackupManager`, `DiagnosticExporter`):**
+  - Clean console-style layout (**English / Español / Português / Русский**) with **My Device** hardware inspection, clear per-GPU driver guidance, 1-tap **Auto-Configure**, automatic first-run defaults strictly on brand-new installs (preserving all existing settings & custom Turnip profiles on upgrades), and explicit **requested vs next-launch engine** display.
+  - **Atomic Save Backup & Restore (`.zip`):** two-phase staging with overwrite confirmation and automatic rollback on failure — never touches DLCs, `default.xex`, or existing saves if an archive fails validation.
+  - **Automatic GitHub Update Banner & Sanitized Diagnostic Export (`.txt`):** notifies when a new APK is available and lets you export a privacy-clean diagnostic report (`DI31` + shared session ID `sid=` linking `last_boot.log` and `last_abnormal_exit.log`, with personal paths redacted).
+- **TU2 Startup & STFS/ZIP Importer Fixes ([#4](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/4), [#11](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/11), [#17](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/17), [#19](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/19)):**
+  - Registers missing TU2 allocator & vtable thunks (`PhysicalAllocator::Alloc` `0x82531488`, `0x82531470`, `0x825B4998..E0`) and removes the erroneous `sub_8295BDB8` (`_purecall` destructor) replay that crashed TU2 after installing `default.xexp` (`#19`).
+  - `PatchImport` now accepts raw `default.xexp`, Xbox 360 STFS Title Update containers (`LIVE`/`PIRS`/`CON `), and `.zip` archives with exact SHA-1 verification, plus a 1-tap non-destructive **Disable TU2 Patch (Return to Base 1.0)** option (`default.xexp` → `default.xexp.disabled`) that protects saves and DLCs.
+- **Native Surface Recovery, Clean Relaunch & System Vulkan PSO Cache Fixes ([#18](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/18), [#7](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/7), [#12](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/12), [#15](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/15), [#16](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/16)):**
+  - Fixes `SetAndroidSurfaceAttached(true)` silently marking the native surface attached when `ResumeSurface()` deferred during Android 14 surface transitions, adds 500 ms foreground reattach retry and bounded swapchain auto-recovery when backbuffer acquisition fails, keeps explicit `Native`/`Xenos` choices in safe/rescue mode instead of flipping to the other renderer, and relaunches in a clean process (`:restart`) when restarting a session.
+  - Preserves Qualcomm System Vulkan `VkPipelineCache` across normal title-screen exits/backgrounding (`startup.lock` cleared at frame 30 / `SuspendSurface`), persists newly compiled PSOs asynchronously every 20 s, and logs exact per-slow-frame `psoNew`/`psoMs`/`texNew`/`texMs` attribution in `last_boot.log`.
+  - Sets **Mali-G615** recommendations to `lowEndEffects = OFF` (`720p / 30 FPS` on Dimensity 7300; `720p / Auto` on Dimensity 8350) per community evidence (`#15`/`#16`), and recommends **Native 540p / 30 FPS / Light Effects / System Vulkan** for **Adreno 640 (`#12` POCO X3 Pro)** while keeping Xenos fallback intact.
+  - **Verified on developer POCO F5 Pro (`Adreno 730`):** Base 1.0 rendering, Avarice, `SmokeGuard` r3 (white smoke `#6` gone), audio, HUD, controls, saves, and DLC costumes verified intact. External community devices (`#4`, `#7`, `#8`, `#11`, `#12`, `#15`, `#16`, `#18`, `#19`) remain **pending retest on `v1.0.31`**.
 
 ---
 
@@ -143,22 +161,22 @@ Switch directly from the launcher in **1 tap**:
 
 ## 💬 Tested Devices & Real Community Results
 
-Below are **actual test results** from our developer baseline and community issue reports so you can check realistic expectations for your hardware **before downloading**. External devices were tested on earlier builds (`v1.0.28`–`v1.0.29`) and are pending retest on `v1.0.30`.
+Below are **actual test results** from our developer baseline and community issue reports so you can check realistic expectations for your hardware **before downloading**. External devices were tested on earlier builds (`v1.0.28`–`v1.0.30 r3`) and are **pending retest on `v1.0.31`**.
 
 | Device | SoC / GPU | Driver / Renderer | Observed Result (Version) | Status & Notes |
 |---|---|---|---|---|
-| **POCO F5 Pro** | Snapdragon 8+ Gen 1 · Adreno 730 | System Vulkan · Native 720p | **56.1 FPS avg** (42.4 min, 249 s, `v1.0.29`); Base 1.0 DLC costumes & `1.0.30 r3` verified | ✅ Developer baseline (verified in-place update on `1.0.30 r3`) |
-| **Tecno Pova 7 Ultra** | Dimensity 8350 · Mali-G615 MC6 (8 GB) | System Vulkan | **60 FPS** & *The Dark Forest* DLC confirmed (`v1.0.30`) | ✅ Playable (retest `default.xexp` on `1.0.30 r3` · [#8](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/8)) |
-| **Xiaomi Pad 7** | Adreno 732 | Turnip Mr Purple T31v1 / System | **~60 FPS most of the time** w/ Turnip; stutter on System (`v1.0.29`) | ✅ Playable w/ Turnip ([#7](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/7) · pending `1.0.30 r3`) |
-| **POCO F5** | Snapdragon 7+ Gen 2 · Adreno 725 | Turnip / System | Playable on Base; PT-BR TU2 black screen (`#4`) & menu smoke (`#6`) reported (`v1.0.28–29`) | ⚠️ Playable w/ caveats ([#1](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/1), [#4](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/4), [#6](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/6) · retest `1.0.30 r3`) |
-| **Motorola Edge 60 Fusion** | Dimensity 7300 · Mali-G615 MC2 (8 GB) | System Vulkan · Native 720p (30 FPS cap, Light Effects OFF) | **30 FPS stable in combat**, drops to **7–8 FPS** in heavy Beatrice cutscene (`v1.0.30`) | ⚠️ Mid-range Mali ([#15](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/15), [#16](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/16) · retest `1.0.30 r3`) |
-| **REDMAGIC 9 Pro** | Snapdragon 8 Gen 3 · Adreno 750 | System Vulkan · 720p | Boots on System driver; intermittent black screen / skill-upgrade hang reported (`v1.0.30`) | 🔧 Under investigation ([#18](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/18) · test `1.0.30 r3` recovery) |
+| **POCO F5 Pro** | Snapdragon 8+ Gen 1 · Adreno 730 | System Vulkan · Native 720p | **56.1 FPS avg** (42.4 min, 249 s, `v1.0.29`); Base 1.0, Avarice, DLC costumes & white-smoke fix (`#6`) confirmed on `v1.0.31` local baseline | ✅ Developer baseline (verified) |
+| **Tecno Pova 7 Ultra** | Dimensity 8350 · Mali-G615 MC6 (8 GB) | System Vulkan | **60 FPS** & *The Dark Forest* DLC confirmed (`v1.0.30`) | ✅ Playable (retest TU2 `default.xexp` on `v1.0.31` · [#8](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/8)) |
+| **Xiaomi Pad 7** | Snapdragon 7+ Gen 3 · Adreno 732 | Turnip Mr. Purple T31 v1 / System | **~60 FPS smooth** w/ Mr. Purple T31 v1 (minor area hitch); **0–10 FPS stutters** in cutscenes/enemies/area transitions on System driver (`v1.0.30 r3`) | ✅ Playable w/ Turnip · 🔧 System driver PSO/stutter retest pending on `v1.0.31` ([#7](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/7)) |
+| **POCO F5** | Snapdragon 7+ Gen 2 · Adreno 725 | Turnip / System | Playable on Base; PT-BR TU2 crash (`#4`) & menu smoke (`#6`) reported (`v1.0.28–29`) | ⚠️ Playable w/ caveats ([#1](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/1), [#4](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/4), [#6](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/6) · retest `v1.0.31`) |
+| **Motorola Edge 60 Fusion** | Dimensity 7300 · Mali-G615 MC2 (8 GB) | System Vulkan · Native 720p (30 FPS cap, Light Effects OFF) | **30 FPS stable in combat**, drops to **7–8 FPS** in heavy Beatrice cutscene (`v1.0.30`; Light Effects ON performed worse) | ⚠️ Mid-range Mali ([#15](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/15), [#16](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/16) · retest `v1.0.31`) |
+| **REDMAGIC 9 Pro** | Snapdragon 8 Gen 3 · Adreno 750 | System Vulkan · Native 720p | Boots on System driver; intermittent black screen on relaunch/resume & post-reward gate freeze reported (`v1.0.30`) | 🔧 Pending retest on `v1.0.31` ([#18](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/18)) |
+| **POCO X3 Pro** | Snapdragon 860 · Adreno 640 (Android 12) | System Vulkan | `v1.0.30 r3` fixed `AllocateStack` crash & reached intro (`errors=0`, ~6 FPS on Xenos); Native 540p/30 recommended on `v1.0.31` | 🔧 Pending retest on `v1.0.31` ([#12](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/12)) |
+| **TU2 (`default.xexp`) devices** | Adreno / Mali (Base + `default.xexp` or standalone TU2) | System / Turnip | Crash after installing TU2 (`#19`) / TU2 `0xD02` (`#4`, `#11`) | 🔧 Pending retest of `v1.0.31` TU2 thunks & safe rollback ([#19](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/19), [#11](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/11), [#4](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/4)) |
 | **Samsung Galaxy M35 5G** | Exynos · Mali-G68 | System Vulkan | Confirmed booting after Mali fix (sustained FPS not measured yet) | 🧪 Boots ([#3](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/3) · gameplay FPS pending) |
 | **Helio G99 device** | MediaTek Helio G99 · Mali-G57 MC2 | System Vulkan | **~7 FPS reported** (community) | ❌ Low-end GPU — not playable smoothly ([#3](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/3)) |
-| **POCO X7 Pro** | Dimensity 8400 Ultra · Mali-G720 MC7 | System / Panfrost (TU2) | Black screen (Xenos) / crash (Native) on `v1.0.29` | 🔧 Under investigation ([#11](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/11) · retest `v1.0.30`) |
-| **POCO X3 Pro** | Snapdragon 860 · Adreno 640 (Android 12) | System / Custom | Stalled after EA logo (System) / black screen (Custom) on `v1.0.29` | 🔧 Under investigation ([#12](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/12) · retest `v1.0.30`) |
-| **Odin 2 Portal** | Snapdragon 8 Gen 2 · Adreno 740 (Android 13) | 720p | Crash during opening cutscene (`v1.0.29`) | 🔧 Under investigation ([#10](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/10) · retest `v1.0.30`) |
-| **Samsung Galaxy M55** | Snapdragon 7 Gen 1 · Adreno 644 (Android 16) | System / Turnip | Crash on launch (`v1.0.28`) | 🔧 Under investigation ([#5](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/5) · retest `v1.0.30`) |
+| **Odin 2 Portal** | Snapdragon 8 Gen 2 · Adreno 740 (Android 13) | 720p | Crash during opening cutscene (`v1.0.29`) | 🔧 Pending retest on `v1.0.31` ([#10](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/10)) |
+| **Samsung Galaxy M55** | Snapdragon 7 Gen 1 · Adreno 644 (Android 16) | System / Turnip | Crash on launch (`v1.0.28`) | 🔧 Pending retest on `v1.0.31` ([#5](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/5)) |
 
 [Full device compatibility & test settings](COMPATIBILITY.md) · [Report your device results](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/new/choose)
 

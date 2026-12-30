@@ -58,6 +58,10 @@ public class MainActivity extends SDLActivity {
         return sLoadedEngineLib != null && targetLib != null && !sLoadedEngineLib.equals(targetLib);
     }
 
+    public static boolean hasLaunchedEngineInProcess() {
+        return sLoadedEngineLib != null;
+    }
+
     private String resolveSelectedEngineLib() {
         if (mSelectedEngineLib != null) {
             return mSelectedEngineLib;
@@ -138,6 +142,7 @@ public class MainActivity extends SDLActivity {
     private float mRequestedHz;
     private float mReportedHz;
     private int mSessionEdge;
+    private String mSessionId;
     private RendererSession rendererSession;
 
     static int activeRenderer() {
@@ -187,6 +192,7 @@ public class MainActivity extends SDLActivity {
     private int mLastAppliedFpsCap = -1;
     private int mThermalStatus;
     private boolean mGameResumed, mGamePaused;
+    private boolean mInitialResume = true;
     private boolean mPendingLiveSettingsRefresh = false;
     private boolean mTurnipActive = false;
     private boolean mTurboConfigured = false;
@@ -378,16 +384,28 @@ public class MainActivity extends SDLActivity {
         }
         // Run before SDL loads the selected engine and before legacy cache migration.
         if (sActiveSession == null) prepareGraphicsCaches();
+        mSessionId = String.format(java.util.Locale.US, "%08x", new java.security.SecureRandom().nextInt());
+        try {
+            android.system.Os.setenv("DANTES_SESSION_ID", mSessionId, true);
+        } catch (Throwable ignored) {}
         // Apply saved options before creating the SDL surface.
         GameConfigManager.ensureDriverPreferencesMigrated(this);
         String iso = getIntent().getStringExtra(GameConfigManager.EXTRA_ISO_PATH);
         rendererSession = new RendererSession(this, resolveSelectedEngineLib(), iso != null && !iso.isEmpty());
+        try {
+            android.system.Os.setenv("DANTES_REQUESTED_RENDERER",
+                    RendererSession.modeCode(rendererSession.requestedMode), true);
+        } catch (Throwable ignored) {}
         rendererSession.arm();
         mConfiguredFpsMode = configuredFpsMode();
         selectDisplayMode();
 
         super.onCreate(savedInstanceState);
         sActiveSession = this;
+        getSharedPreferences(PREF_NAME, MODE_PRIVATE)
+                .edit()
+                .putLong("last_played_epoch_ms", System.currentTimeMillis())
+                .apply();
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
 
         // Force landscape sensor orientation
@@ -488,7 +506,10 @@ public class MainActivity extends SDLActivity {
             long shown = nativePresentedState();
             if (frames >= 2 && Math.abs(shown) >= 2 && rendererSession.actual < 0) {
                 rendererSession.presented(MainActivity.this, shown > 0);
-                GameExitReport.mark(MainActivity.this, shown > 0, mSessionEdge,
+                String engTag = XexInspector.LIB_TU2.equals(resolveSelectedEngineLib()) ? "TU2" : "BASE";
+                GameExitReport.mark(MainActivity.this, mSessionId, engTag,
+                        RendererSession.modeCode(rendererSession.requestedMode),
+                        shown > 0, mTurnipActive, mSessionEdge,
                         GameConfigManager.getPerfProfileIdx(MainActivity.this));
                 int msg = rendererSession.safe ? R.string.renderer_safe :
                         rendererSession.nativeMode != (shown > 0) ? R.string.renderer_fallback : R.string.renderer_active;
@@ -557,7 +578,11 @@ public class MainActivity extends SDLActivity {
         try {
             String probe = System.getenv("DANTES_XEX_PROBE");
             android.system.Os.setenv("DANTES_XEX_PROBE", (probe == null ? engine : probe)
-                    + " build=compat30-r3 gpuCache=" + cacheStatus + " requested=" + (custom ? "custom" : "system")
+                    + " sid=" + (mSessionId != null ? mSessionId : "00000000")
+                    + " build=v1.0.31 gpuCache=" + cacheStatus
+                    + " reqMode=" + RendererSession.modeCode(rendererSession.requestedMode)
+                    + " planned=" + (nativeMode ? "dante" : "xenos")
+                    + " requested=" + (custom ? "custom" : "system")
                     + " safeRetry=" + retry, true);
         } catch (Exception e) {
             Log.w(TAG, "Could not extend boot diagnostics");
@@ -635,7 +660,10 @@ public class MainActivity extends SDLActivity {
         nativeSetGraphicsConfig(resScale, vsync, presentEffect, asyncShaders, pipelineThreads, presentMode, anisotropic);
 
         int perfProfile = GameConfigManager.getPerfProfileIdx(this);
-        GameExitReport.mark(this, useNativeRenderer, mSessionEdge, perfProfile);
+        String engTag = XexInspector.LIB_TU2.equals(engine) ? "TU2" : "BASE";
+        GameExitReport.mark(this, mSessionId, engTag,
+                RendererSession.modeCode(rendererSession.requestedMode),
+                useNativeRenderer, custom, mSessionEdge, perfProfile);
         int userLanguage = GameConfigManager.resolveXboxLanguageId(this);
         double ultrawideAspect = 0.0;
         if (GameConfigManager.getAspectRatioIdx(this) == 0) {
@@ -1013,7 +1041,11 @@ public class MainActivity extends SDLActivity {
                     public void onExitGameRequested() {
                         finishBootTracking();
                         sActiveSession = null;
-                        finish();
+                        if (isTaskRoot()) {
+                            RestartActivity.restart(MainActivity.this);
+                        } else {
+                            finish();
+                        }
                     }
                 });
                 android.widget.RelativeLayout.LayoutParams lp = new android.widget.RelativeLayout.LayoutParams(
@@ -1072,10 +1104,19 @@ public class MainActivity extends SDLActivity {
         super.onResume();
         mGameResumed = true;
         mConfiguredFpsMode = configuredFpsMode();
-        mLastSelectedDisplayId = -1;
-        mLastSurfaceRate = Float.NaN;
+        if (mInitialResume) {
+            mInitialResume = false;
+            if (mRequestedHz <= 0f) {
+                selectDisplayMode();
+            }
+        } else {
+            if (mLastSelectedModeFpsConfig != mConfiguredFpsMode || mRequestedHz <= 0f) {
+                mLastSelectedDisplayId = -1;
+            }
+            mLastSurfaceRate = Float.NaN;
+            selectDisplayMode();
+        }
         watchBatteryForAuto();
-        selectDisplayMode();
         applySurfaceFrameRate();
         if (mPendingLiveSettingsRefresh) {
             mPendingLiveSettingsRefresh = false;

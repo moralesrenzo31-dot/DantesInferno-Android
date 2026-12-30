@@ -60,7 +60,7 @@ void Stop();
 // Android surface lifecycle: release/recreate only the Vulkan swapchain when
 // backgrounded or resumed without losing shaders, pipelines, or render targets.
 void SuspendSurface();
-void ResumeSurface();
+bool ResumeSurface();
 // Persist Vulkan PSO cache & recorded pipeline storage on a low-priority background thread.
 void SavePsoCacheAsync();
 

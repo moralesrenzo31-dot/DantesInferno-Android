@@ -14,11 +14,11 @@
     <string name="renderer_safe">Recuperação · %1$s · 540p · 30 FPS. Seus ajustes foram mantidos.</string>
     <string name="renderer_fallback">O modo nativo falhou. Usando %1$s.</string>
     <string name="tu_package_title">Este arquivo atualiza o jogo</string>
-    <string name="tu_package_help">Este pacote não é um extra. Se já extraiu o arquivo default.xexp, use a opção Instalar default.xexp nesta tela. Xbox Live indisponível.</string>
+    <string name="tu_package_help">Este pacote atualiza o jogo e não é um DLC extra. Selecione-o em Instalar atualização TU2 (.xexp / STFS / .zip) nesta tela. Xbox Live indisponível.</string>
     <string name="rescue_next">Recuperação na próxima partida</string>
-    <string name="rescue_next_help">Se a tela ficar preta, teste o outro modo uma vez com o driver do sistema, 540p e 30 FPS. Também é ativado após duas inicializações interrompidas. Seus jogos salvos são mantidos.</string>
-    <string name="patch_select">Instalar default.xexp</string>
-    <string name="patch_guide">Escolha o arquivo default.xexp já extraído da sua atualização TU2. Se corresponder ao jogo, será adicionado à pasta ativa. Pacotes completos não são aceitos. Xbox Live indisponível.</string>
+    <string name="rescue_next_help">Se a tela ficar preta, inicia uma vez em modo seguro (driver do sistema, 540p e 30 FPS). Mantém o renderizador escolhido manualmente e só alterna no modo Automático. Seus saves são mantidos.</string>
+    <string name="patch_select">Instalar atualização TU2 (.xexp / STFS / .zip)</string>
+    <string name="patch_guide">Escolha seu default.xexp, pacote STFS de Title Update 2 do Xbox 360 ou um .zip com eles. Será verificado com seu default.xex base antes de instalar. Xbox Live indisponível.</string>
     <string name="patch_running">Saia do jogo antes de instalar a atualização.</string>
     <string name="patch_added">Arquivo adicionado. Inicie o jogo para testar a atualização.</string>
     <string name="patch_exists">Já existe uma atualização nessa pasta. O arquivo foi mantido.</string>

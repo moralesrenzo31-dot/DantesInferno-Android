@@ -42,6 +42,14 @@ public final class AppUpdater {
 
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
     private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
+    private static final long SILENT_CACHE_TTL_MS = 10L * 60L * 1000L;
+
+    private static volatile CheckResult sCachedResult = null;
+    private static volatile long sLastSilentCheckMs = 0L;
+
+    public interface SilentCheckCallback {
+        void onResult(CheckResult result);
+    }
 
     public interface ProgressListener {
         void onProgress(long bytesRead, long totalBytes, int percent);
@@ -81,11 +89,15 @@ public final class AppUpdater {
      * Checks if a release with an Android APK is available on GitHub Releases.
      */
     public static CheckResult checkForUpdate(Context context) throws Exception {
+        return checkForUpdate(context, 12000);
+    }
+
+    private static CheckResult checkForUpdate(Context context, int timeoutMs) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(GITHUB_RELEASES_API).openConnection();
         conn.setRequestProperty("Accept", "application/vnd.github.v3+json");
         conn.setRequestProperty("User-Agent", "DantesInferno-Android-Updater");
-        conn.setConnectTimeout(12000);
-        conn.setReadTimeout(12000);
+        conn.setConnectTimeout(timeoutMs);
+        conn.setReadTimeout(timeoutMs);
 
         int responseCode = conn.getResponseCode();
         if (responseCode != HttpURLConnection.HTTP_OK) {
@@ -157,7 +169,50 @@ public final class AppUpdater {
         } else {
             newer = isNewerVersion(foundRelease.tagName, installedVersionName);
         }
-        return new CheckResult(foundRelease, newer, installedVersionName);
+        CheckResult result = new CheckResult(foundRelease, newer, installedVersionName);
+        sCachedResult = result;
+        sLastSilentCheckMs = System.currentTimeMillis();
+        return result;
+    }
+
+    public static CheckResult getCachedResult() {
+        return sCachedResult;
+    }
+
+    /**
+     * Non-intrusive, offline-safe background check invoked when the launcher opens.
+     * Uses an in-process 10-minute cache and swallows network failures silently.
+     */
+    public static void checkSilently(Context context, SilentCheckCallback callback) {
+        if (context == null || callback == null) return;
+        final CheckResult cached = sCachedResult;
+        if (cached != null && (System.currentTimeMillis() - sLastSilentCheckMs) < SILENT_CACHE_TTL_MS) {
+            MAIN_HANDLER.post(() -> callback.onResult(cached));
+            return;
+        }
+        final Context appCtx = context.getApplicationContext();
+        EXECUTOR.execute(() -> {
+            try {
+                CheckResult res = checkForUpdate(appCtx, 6000);
+                MAIN_HANDLER.post(() -> callback.onResult(res));
+            } catch (Exception ignored) {
+                // Silent when offline or rate-limited
+            }
+        });
+    }
+
+    public static void promptUpdateDialog(Activity activity, UpdateInfo info) {
+        if (activity == null || info == null || activity.isFinishing()) return;
+        String notes = (info.notes == null || info.notes.isEmpty())
+                ? activity.getString(R.string.default_release_notes)
+                : info.notes;
+        String msg = activity.getString(R.string.new_version_available_msg, info.tagName, notes);
+        new AlertDialog.Builder(activity)
+                .setTitle(R.string.update_found_title)
+                .setMessage(msg)
+                .setPositiveButton(R.string.update_now_btn, (d, w) -> startDownloadFlow(activity, info))
+                .setNegativeButton(R.string.later_btn, null)
+                .show();
     }
 
     public static boolean isNewerVersion(String releaseTag, String currentVersion) {
@@ -183,11 +238,16 @@ public final class AppUpdater {
             if (t < c) return false;
         }
 
-        // Semver bases are equal (e.g. tag=1.0.0-build.42, installed=1.0.0).
-        // If the installed version has NO build suffix, the user installed a
-        // stable/manual APK for this semver — treat it as already up to date.
-        // Only flag as newer when the installed version ALSO carries a build
-        // suffix that is strictly lower (e.g. build.3 < build.42).
+        // Semver bases are equal (e.g. 1.0.30-r4 vs 1.0.30-r3, or 1.0.30-build.42 vs 1.0.30).
+        int tagRev = extractRevisionNumber(cleanTag);
+        int currRev = extractRevisionNumber(cleanCurrent);
+        if (tagRev > 0 && tagRev > currRev) {
+            return true;
+        }
+        if (currRev > 0 && tagRev < currRev) {
+            return false;
+        }
+
         int tagBuild = extractBuildNumber(cleanTag);
         int currBuild = extractBuildNumber(cleanCurrent);
         if (currBuild == 0) {
@@ -203,6 +263,17 @@ public final class AppUpdater {
         } catch (Exception e) {
             return 0;
         }
+    }
+
+    private static int extractRevisionNumber(String s) {
+        if (s == null) return 0;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?i)(?:[-\\s_]|^)r(\\d+)").matcher(s);
+        if (m.find()) {
+            try {
+                return Integer.parseInt(m.group(1));
+            } catch (Exception ignored) {}
+        }
+        return 0;
     }
 
     private static int extractBuildNumber(String s) {

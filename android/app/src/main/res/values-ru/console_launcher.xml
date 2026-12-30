@@ -1,0 +1,156 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="console_menu_play">ИГРАТЬ</string>
+    <string name="console_menu_resume">ПРОДОЛЖИТЬ</string>
+    <string name="console_menu_game_data">ДАННЫЕ И СОХРАНЕНИЯ</string>
+    <string name="console_menu_my_device">МОЁ УСТРОЙСТВО</string>
+    <string name="console_menu_options">НАСТРОЙКИ</string>
+    <string name="console_menu_updates_support">ОБНОВЛЕНИЯ И ПОДДЕРЖКА</string>
+
+    <string name="console_last_played_fmt">Последний запуск · %1$s</string>
+    <string name="console_last_played_never">Нажмите, чтобы начать</string>
+    <string name="console_ready_badge">ГОТОВО К ИГРЕ</string>
+    <string name="console_paused_badge">НА ПАУЗЕ В ФОНЕ</string>
+    <string name="console_setup_badge">НУЖНЫ ФАЙЛЫ ИГРЫ</string>
+    <string name="console_update_available_pill">ДОСТУПНО ОБНОВЛЕНИЕ · %1$s</string>
+
+    <string name="console_hint_play">Запустить Dante\'s Inferno с текущими настройками графики и драйвера.</string>
+    <string name="console_hint_game_data">Управление папкой или ISO, сохранениями, патчем TU2, DLC и кэшем шейдеров.</string>
+    <string name="console_hint_my_device">Определение оборудования, оценка производительности и рекомендуемые настройки.</string>
+    <string name="console_hint_options">Настройка графики, драйверов GPU, сенсорного управления и языка.</string>
+    <string name="console_hint_updates">Проверка релизов GitHub, отправка отчётов и путь к журналу диагностики.</string>
+    <string name="console_btn_back">НАЗАД</string>
+    <string name="console_btn_select">ВЫБРАТЬ</string>
+
+    <string name="console_gd_change_source">СМЕНИТЬ ПАПКУ / ISO</string>
+    <string name="console_gd_saves">СОХРАНЕНИЯ</string>
+    <string name="console_gd_tu2_patch">ОБНОВЛЕНИЕ TU2 (.xexp / STFS / .zip)</string>
+    <string name="console_gd_dlc">ДОПОЛНЕНИЯ (DLC)</string>
+    <string name="console_gd_clear_cache">ОЧИСТИТЬ КЭШ ШЕЙДЕРОВ</string>
+    <string name="console_gd_storage_used">%1$.2f ГБ данные игры</string>
+    <string name="console_gd_storage_free">%1$.2f ГБ свободно</string>
+    <string name="console_gd_edition_ready">ИГРА ГОТОВА · %1$s</string>
+    <string name="console_gd_edition_missing">ПАПКА ИГРЫ НЕ ВЫБРАНА</string>
+    <string name="console_gd_cache_dlc_summary">Кэш шейдеров: %1$.1f МБ · DLC: %2$d</string>
+
+    <string name="console_saves_breadcrumb">ДАННЫЕ ИГРЫ / %1$d СОХР.</string>
+    <string name="console_saves_export_all">ЭКСПОРТИРОВАТЬ ВСЕ СОХРАНЕНИЯ (.ZIP)</string>
+    <string name="console_saves_import">ИМПОРТИРОВАТЬ СОХРАНЕНИЯ (.ZIP)</string>
+    <string name="console_saves_empty">Сохранений пока нет. Начните игру, чтобы создать первое сохранение.</string>
+    <string name="console_saves_hint">Экспортируются только сохранения Xbox 360 (00000001). DLC и файлы игры не затрагиваются.</string>
+    <string name="console_saves_exported_toast">Экспортировано файлов сохранения: %1$d.</string>
+    <string name="console_saves_none_to_export">Пока нет сохранений для экспорта.</string>
+    <string name="console_saves_imported_toast">Восстановлено файлов сохранения: %1$d.</string>
+    <string name="console_saves_import_empty">В этом ZIP не найдено сохранений Dante\'s Inferno (454108CF/00000001).</string>
+    <string name="console_saves_io_error">Ошибка резервного копирования: %1$s</string>
+
+    <string name="console_device_hardware_title">ОБНАРУЖЕННОЕ ОБОРУДОВАНИЕ</string>
+    <string name="console_device_recommended_title">РЕКОМЕНДУЕМЫЕ НАСТРОЙКИ</string>
+    <string name="console_device_tier_optimal">ОТЛИЧНО</string>
+    <string name="console_device_tier_recommended">РЕКОМЕНДУЕТСЯ</string>
+    <string name="console_device_tier_playable">ИГРАБЕЛЬНО</string>
+    <string name="console_device_tier_experimental">ЭКСПЕРИМЕНТАЛЬНО</string>
+    <string name="console_device_tier_unsupported">НИЖЕ МИНИМУМА</string>
+    <string name="console_device_specs_fmt">Устройство: %1$s\nSoC: %2$s\nGPU: %3$s\nОЗУ: %4$.1f ГБ · Android %5$s · Vulkan 1.1: %6$s</string>
+    <string name="console_device_yes">Да</string>
+    <string name="console_device_no">Нет</string>
+    <string name="console_device_fps_estimate_fmt">Оценка: ~%1$d–%2$d FPS (зависит от сцены и нагрева)</string>
+    <string name="console_device_system_rec_fmt">Системный Vulkan (база): %1$s · %2$s · %3$s</string>
+    <string name="console_device_turnip_optional">Драйвер Turnip: по желанию. Системный Vulkan работает стабильно; можно также протестировать Mesa Turnip v25–v27 (с nolrz).</string>
+    <string name="console_device_turnip_avoid">Драйвер Turnip: НЕ рекомендуется на Adreno 750/8xx (вызывает чёрный экран). Используйте системный Vulkan + Нативный.</string>
+    <string name="console_device_turnip_compat">Драйвер Turnip: по желанию для Adreno 6xx. При использовании Turnip включите Безопасный режим (noubwc, nolrz).</string>
+    <string name="console_device_turnip_mali">Драйвер Turnip: не поддерживается на Mali и не-Adreno GPU. Оставьте системный Vulkan.</string>
+    <string name="console_device_apply_btn">ПРИМЕНИТЬ РЕКОМЕНДУЕМЫЕ НАСТРОЙКИ</string>
+    <string name="console_device_open_drivers_btn">НАСТРОЙКИ ДРАЙВЕРОВ</string>
+    <string name="console_device_applied_toast">Рекомендуемые настройки применены для %1$s.</string>
+    <string name="console_device_autoconfigured_toast">Автонастройка применена для устройства: %1$s.</string>
+
+    <string name="console_updates_current_fmt">Установленная версия: v%1$s</string>
+    <string name="console_updates_checking">Проверка релизов на GitHub…</string>
+    <string name="console_updates_uptodate_fmt">У вас актуальная версия (последняя: %1$s).</string>
+    <string name="console_updates_available_fmt">Доступно обновление: %1$s</string>
+    <string name="console_updates_offline">Нет сети или сервер недоступен. Нажмите «Проверить обновления».</string>
+    <string name="console_updates_check_btn">ПРОВЕРИТЬ ОБНОВЛЕНИЯ</string>
+    <string name="console_updates_download_btn">СКАЧАТЬ И УСТАНОВИТЬ</string>
+    <string name="console_support_github_btn">ОТКРЫТЬ РЕПОЗИТОРИЙ GITHUB</string>
+    <string name="console_support_issues_btn">СООБЩИТЬ ОБ ОШИБКЕ (GITHUB)</string>
+    <string name="console_support_log_fmt">Путь к журналу диагностики:\n%1$s</string>
+
+    <string name="console_exit_confirm_title">Выйти из лаунчера?</string>
+    <string name="console_exit_confirm_msg">Закрыть лаунчер Dante\'s Inferno сейчас?</string>
+    <string name="console_exit_btn">Выйти</string>
+
+    <string name="console_time_just_now">только что</string>
+    <string name="console_time_mins_ago">%1$d мин назад</string>
+    <string name="console_time_hours_ago">%1$d ч назад</string>
+    <string name="console_time_days_ago">%1$d дн назад</string>
+
+    <!-- Минималистичные настройки в стиле консоли и рекомендации драйверов по GPU -->
+    <string name="opt_btn_auto_adjust">⚡ АВТОНАСТРОЙКА</string>
+    <string name="opt_btn_restart_short">↺ ПЕРЕЗАПУСК</string>
+    <string name="opt_tab_display">ЭКРАН</string>
+    <string name="opt_tab_graphics">ГРАФИКА</string>
+    <string name="opt_tab_drivers">ДРАЙВЕРЫ</string>
+    <string name="opt_tab_controls">УПРАВЛЕНИЕ</string>
+    <string name="opt_tab_files">ФАЙЛЫ</string>
+    <string name="opt_tab_advanced">ДОПОЛНИТЕЛЬНО</string>
+    <string name="opt_footer_change">‹ › ИЗМЕНИТЬ</string>
+    <string name="opt_footer_save_back">← СОХРАНИТЬ И НАЗАД</string>
+    <string name="opt_pill_auto_optimized">АВТО-ОПТИМИЗИРОВАНО</string>
+    <string name="opt_pill_custom">ВРУЧНУЮ</string>
+    <string name="opt_state_on">Вкл.</string>
+    <string name="opt_state_off">Выкл.</string>
+    <string name="opt_resolution">Разрешение</string>
+    <string name="opt_fps_target">Лимит FPS</string>
+    <string name="opt_aspect_ratio">Соотношение сторон</string>
+    <string name="opt_fps_counter">Счётчик FPS</string>
+    <string name="opt_fps_opacity">Прозрачность FPS</string>
+    <string name="opt_launcher_lang">Язык лаунчера</string>
+    <string name="opt_game_lang">Язык в игре</string>
+    <string name="opt_quick_profile">Быстрый профиль</string>
+    <string name="opt_light_effects">Лёгкие эффекты (Mali / Средний класс)</string>
+    <string name="opt_present_effect">Фильтр изображения</string>
+    <string name="opt_anisotropic">Анизотропная фильтрация</string>
+    <string name="opt_active_driver">Активный драйвер GPU</string>
+    <string name="opt_install_turnip">Установить драйвер Turnip</string>
+    <string name="opt_restore_system_driver">Использовать системный Vulkan</string>
+    <string name="opt_auto_hide_hud">Скрывать HUD в видео и при простое</string>
+    <string name="opt_camera_sensitivity">Чувствительность камеры</string>
+    <string name="opt_reset_hud">Сбросить расположение HUD</string>
+    <string name="opt_install_dlc_file">Установить файл(ы) DLC</string>
+    <string name="opt_install_dlc_folder">Установить папку DLC</string>
+    <string name="opt_manage_dlc">Управление DLC</string>
+    <string name="opt_shader_threads">Потоки компиляции шейдеров</string>
+    <string name="opt_vulkan_present">Режим вывода Vulkan</string>
+
+    <string name="driver_verdict_none_needed_title">ДОП. ДРАЙВЕР НЕ ТРЕБУЕТСЯ · %1$s</string>
+    <string name="driver_verdict_optional_detail">Ваш GPU отлично работает с системным драйвером Vulkan в нативном режиме без установки драйверов. По желанию можно протестировать: %1$s.</string>
+    <string name="driver_verdict_avoid_title">НЕ УСТАНАВЛИВАЙТЕ TURNIP НА ЭТОТ GPU · %1$s</string>
+    <string name="driver_verdict_mali_title">ИСПОЛЬЗУЙТЕ ТОЛЬКО СИСТЕМНЫЙ VULKAN · %1$s</string>
+    <string name="driver_verdict_a6xx_title">РЕКОМЕНДУЕТСЯ: СИСТЕМНЫЙ VULKAN + НАТИВНЫЙ 540p · %1$s</string>
+    <string name="driver_verdict_a6xx_detail">Стабильно работает с системным Vulkan + Нативный 540p + Лёгкие эффекты (30 FPS). По желанию для Adreno 6xx: %1$s с Безопасным режимом (noubwc, nolrz).</string>
+
+    <string name="home_verdict_no_driver">Драйвер не нужен · Системный Vulkan + Нативный</string>
+    <string name="home_verdict_avoid_turnip">Системный Vulkan + Нативный (не ставьте Turnip)</string>
+    <string name="home_verdict_mali_system">Только системный Vulkan (Turnip не для Mali)</string>
+    <string name="home_verdict_a6xx_native">Рекомендуется: Нативный 540p · 30 FPS · Системный Vulkan</string>
+    <string name="home_pill_apply_optimal">⚡ ПРИМЕНИТЬ ОПТИМАЛЬНЫЕ НАСТРОЙКИ</string>
+
+    <string name="console_device_expect_verified">Проверенная эталонная база (POCO F5 Pro / Adreno 730). Реальный FPS зависит от сцены и нагрева.</string>
+    <string name="console_device_expect_optimal">Обнаружен флагманский GPU (замеры на этой модели не проводились). Рекомендуется начать с Нативного 720p.</string>
+    <string name="console_device_expect_recommended">Обнаружен производительный GPU (замеры на этой модели не проводились). Рекомендуется начать с Нативного 720p.</string>
+    <string name="console_device_expect_playable">Обнаружен GPU среднего класса (замеры на этой модели не проводились). Начните с лимита 30 FPS; в тяжёлых кат-сценах возможны просадки.</string>
+    <string name="console_device_expect_experimental">Экспериментальное оборудование. Игра может работать медленно; сначала проверьте 540p при 30 FPS.</string>
+    <string name="console_device_expect_unsupported">Ниже минимальных требований. Плавная работа на этом чипе не ожидается.</string>
+    <string name="console_device_next_launch_fmt">Следующий запуск: %1$s → %2$s</string>
+    <string name="opt_planned_renderer">Движок следующего запуска</string>
+
+    <string name="console_saves_overwrite_title">Заменить текущие сохранения?</string>
+    <string name="console_saves_overwrite_msg">Архив содержит файлов: %2$d; будет заменено текущих: %1$d. При ошибке восстановления исходные сохранения останутся нетронутыми.</string>
+    <string name="console_support_export_diag_btn">ЭКСПОРТ ЧИСТОЙ ДИАГНОСТИКИ (.TXT)</string>
+    <string name="console_support_diag_exported">Очищенный отчёт диагностики успешно сохранён.</string>
+    <string name="console_gd_disable_tu2">ОТКЛЮЧИТЬ ПАТЧ TU2 (ВЕРНУТЬ BASE 1.0)</string>
+    <string name="console_gd_disable_tu2_confirm">Переименовать default.xexp в default.xexp.disabled для запуска Base 1.0? Сохранения, DLC и default.xex останутся нетронутыми.</string>
+    <string name="console_gd_disable_tu2_done">Патч TU2 отключён (default.xexp.disabled). Активна версия Base 1.0.</string>
+    <string name="console_gd_disable_tu2_none">Активный файл default.xexp в папке игры не найден.</string>
+</resources>

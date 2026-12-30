@@ -3,86 +3,74 @@ package com.dantesinferno.game;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.view.LayoutInflater;
 import android.view.View;
-import android.widget.AdapterView;
-import android.widget.ArrayAdapter;
-import android.widget.Button;
-import android.widget.SeekBar;
-import android.widget.Spinner;
+import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import android.widget.LinearLayout;
+import android.widget.RadioGroup;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.appcompat.widget.SwitchCompat;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 
-import java.util.HashMap;
-import java.util.Map;
+import java.io.File;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 
+/**
+ * Minimalist console-style Options screen for Dante's Inferno Android.
+ * Replaces legacy stacked forms/spinners with flat < Value > console rows,
+ * a live per-GPU Driver Verdict card, 1-tap Auto-Configure, and a single
+ * contextual plain-language help footer.
+ */
 public class SettingsActivity extends AppCompatActivity {
+
+    public static final String EXTRA_INITIAL_TAB = "EXTRA_INITIAL_TAB";
 
     private static final int REQUEST_CODE_DRIVER_ZIP = 2001;
     private static final int REQUEST_CODE_DLC_FILE = 2002;
     private static final int REQUEST_CODE_DLC_FOLDER = 2003;
     private static final int REQUEST_CODE_UPDATE_PATCH = 2004;
 
-    // Driver & Debug Controls
-    private SwitchCompat switchUseTurnip;
-    private SwitchCompat switchTurboMode;
-    private SwitchCompat switchDisableDebug;
-    private SwitchCompat switchA6xxCompat;
-    private Spinner spinnerRenderer;
-    private SwitchCompat switchLowEndEffects;
-    private SwitchCompat switchShowFps;
-    private Spinner spinnerFpsOpacity;
-    private TextView tvDriverStatus;
-    private Button btnInstallDriverZip;
-    private Button btnResetSystemDriver;
+    private RadioGroup tabsGroup;
+    private ScrollView settingsScroll;
+    private LinearLayout optionsContainer;
+    private View bannerDriverVerdict;
+    private TextView tvDriverVerdictTitle;
+    private TextView tvDriverVerdictDetail;
+    private TextView tvSettingsProfilePill;
+    private TextView tvSettingsHint;
 
-    // Virtual Controls
-    private SwitchCompat switchVirtualController;
-    private SwitchCompat switchAutoHideHud;
-    private Spinner spinnerControllerOpacity;
-    private SwitchCompat switchTouchCameraSwipe;
-    private SeekBar seekbarCameraSensitivity;
-    private TextView tvCameraSensitivityLabel;
-    private Button btnResetHudLayout;
+    private int activeTabId = R.id.tab_display;
+    private View selectedRowView = null;
+    private final List<View> currentRows = new ArrayList<>();
 
-    // Profile, FPS Target, Language & Aspect
-    private Spinner spinnerPerfProfile;
-    private Spinner spinnerFpsLimit;
-    private SwitchCompat switchBatteryGuard;
-    private Spinner spinnerLauncherLanguage;
-    private Spinner spinnerGameLanguage;
-    private Spinner spinnerAspectRatio;
-    private final Map<Spinner, Integer> spinnerLastPos = new HashMap<>();
-
-    // Graphics Controls
-    private Spinner spinnerResScale;
-    private Spinner spinnerPresentEffect;
-    private Spinner spinnerAnisotropic;
-    private Spinner spinnerVulkanPresentMode;
-    private SwitchCompat switchAsyncShaders;
-    private Spinner spinnerShaderThreads;
-
-    // DLC & Shader Cache
-    private TextView tvDlcStatus;
-    private TextView tvDlcCompatNote;
-    private Button btnInstallDlcFile;
-    private Button btnInstallDlcFolder;
-    private Button btnManageDlcs;
-    private TextView tvShaderCacheSize;
-    private Button btnClearShaderCache;
-    private Button btnApplyQuickSettings;
-    private Button btnRestartApp;
-    private Button btnCheckUpdates;
-
-    // Track restart-required settings so toggling renderer/driver never leaves a stale process.
+    // Track restart-required settings so changing renderer or active driver always relaunches cleanly.
     private int initialRendererMode;
     private boolean mInitialUseTurnip;
     private boolean mInitialA6xxCompat;
     private String mInitialDriverName;
+
+    // Async cached metadata for Files tab
+    private String cachedCacheSizeText = "…";
+    private String cachedDlcBadgeText = "…";
+    private String cachedEditionBadge = "Base 1.0";
+    private boolean cachedHasRemovablePatch = false;
+    private int scanToken = 0;
 
     @Override
     protected void attachBaseContext(Context newBase) {
@@ -91,320 +79,732 @@ public class SettingsActivity extends AppCompatActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+            getWindow().setAttributes(lp);
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            getWindow().setAttributes(lp);
+        }
+
         super.onCreate(savedInstanceState);
+        setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         GameConfigManager.ensureDriverPreferencesMigrated(this);
+
         initialRendererMode = RendererSession.mode(this);
         mInitialUseTurnip = GameConfigManager.isTurnipEnabled(this);
         mInitialA6xxCompat = GameConfigManager.isA6xxCompatEnabled(this);
         mInitialDriverName = GameConfigManager.getDriverName(this);
+
         setContentView(R.layout.activity_settings);
+        hideSystemUi();
 
-        initViews();
-        switchBatteryGuard = findViewById(R.id.battery_guard);
-        android.content.SharedPreferences prefs = getSharedPreferences(MainActivity.PREF_NAME, MODE_PRIVATE);
-        if (switchBatteryGuard != null) {
-            switchBatteryGuard.setChecked(prefs.getBoolean("battery_guard", false));
-            switchBatteryGuard.setOnCheckedChangeListener((button, checked) ->
-                    prefs.edit().putBoolean("battery_guard", checked).apply());
+        View root = findViewById(R.id.settings_root);
+        if (root != null) {
+            ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
+                Insets bars = insets.getInsets(
+                        WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.systemBars());
+                int baseH = (int) (24 * getResources().getDisplayMetrics().density);
+                int baseV = (int) (12 * getResources().getDisplayMetrics().density);
+                v.setPadding(
+                        Math.max(baseH, bars.left),
+                        Math.max(baseV, bars.top),
+                        Math.max(baseH, bars.right),
+                        Math.max(baseV, bars.bottom));
+                return WindowInsetsCompat.CONSUMED;
+            });
         }
-        setupProfileAndLanguageSection();
-        setupDriverSection();
-        setupVirtualControllerSection();
-        setupGraphicsSection();
-        setupDlcSection();
-        setupCacheSection();
-        android.widget.RadioGroup tabs = findViewById(R.id.settings_tabs);
-        tabs.setOnCheckedChangeListener((group, id) -> {
-            findViewById(R.id.page_performance).setVisibility(id == R.id.tab_performance ? View.VISIBLE : View.GONE);
-            findViewById(R.id.page_graphics).setVisibility(id == R.id.tab_graphics ? View.VISIBLE : View.GONE);
-            findViewById(R.id.page_controls).setVisibility(id == R.id.tab_controls ? View.VISIBLE : View.GONE);
-            findViewById(R.id.page_storage).setVisibility(id == R.id.tab_storage ? View.VISIBLE : View.GONE);
-            ((android.widget.ScrollView)findViewById(R.id.settings_scroll)).scrollTo(0, 0);
-            if (id == R.id.tab_storage) {
-                updateDlcStatusDisplay();
-                updateShaderCacheDisplay();
-            }
+
+        tabsGroup = findViewById(R.id.settings_tabs);
+        settingsScroll = findViewById(R.id.settings_scroll);
+        optionsContainer = findViewById(R.id.options_list_container);
+        bannerDriverVerdict = findViewById(R.id.banner_driver_verdict);
+        tvDriverVerdictTitle = findViewById(R.id.tv_driver_verdict_title);
+        tvDriverVerdictDetail = findViewById(R.id.tv_driver_verdict_detail);
+        tvSettingsProfilePill = findViewById(R.id.tv_settings_profile_pill);
+        tvSettingsHint = findViewById(R.id.tv_settings_hint);
+
+        findViewById(R.id.btn_back).setOnClickListener(v -> saveAndExit(true));
+        findViewById(R.id.btn_settings_auto_apply).setOnClickListener(v -> {
+            DeviceAdvisor.Recommendation rec = DeviceAdvisor.applyRecommendedSettings(this);
+            Toast.makeText(this,
+                    getString(R.string.console_device_applied_toast, rec.deviceTitle),
+                    Toast.LENGTH_LONG).show();
+            refreshHeaderPill();
+            rebuildActiveTab();
         });
-        tabs.check(R.id.tab_performance);
-    }
-
-    private interface OnSpinnerChanged {
-        void onChanged(int position);
-    }
-
-    private void setupGuardedSpinner(Spinner spinner, int arrayResId, int initialPosition, OnSpinnerChanged listener) {
-        if (spinner == null) return;
-        String[] items = getResources().getStringArray(arrayResId);
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, items);
-        spinner.setAdapter(adapter);
-        int clamped = (items.length > 0) ? Math.max(0, Math.min(initialPosition, items.length - 1)) : 0;
-        spinnerLastPos.put(spinner, clamped);
-        spinner.setSelection(clamped, false);
-        spinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override
-            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                Integer prev = spinnerLastPos.get(spinner);
-                if (prev != null && prev == position) return;
-                spinnerLastPos.put(spinner, position);
-                listener.onChanged(position);
-            }
-
-            @Override
-            public void onNothingSelected(AdapterView<?> parent) {}
-        });
-    }
-
-    private void setSpinnerSelectionSilently(Spinner spinner, int position) {
-        if (spinner == null) return;
-        int count = (spinner.getAdapter() != null) ? spinner.getAdapter().getCount() : 0;
-        int clamped = (count > 0) ? Math.max(0, Math.min(position, count - 1)) : 0;
-        spinnerLastPos.put(spinner, clamped);
-        spinner.setSelection(clamped, false);
-    }
-
-    private void saveAndExit(boolean showSavedToast) {
-        GameConfigManager.saveTomlConfig(this);
-        boolean nativeChanged = RendererSession.mode(this) != initialRendererMode;
-        boolean driverChanged =
-                (GameConfigManager.isTurnipEnabled(this) != mInitialUseTurnip) ||
-                (GameConfigManager.isA6xxCompatEnabled(this) != mInitialA6xxCompat) ||
-                !java.util.Objects.equals(GameConfigManager.getDriverName(this), mInitialDriverName);
-        if (nativeChanged || (driverChanged && MainActivity.isSessionActive())) {
+        findViewById(R.id.btn_restart_app).setOnClickListener(v -> {
+            GameConfigManager.saveTomlConfig(this);
             Toast.makeText(this, R.string.restarting_clean_process, Toast.LENGTH_SHORT).show();
             RestartActivity.restart(this);
-            return;
+        });
+
+        tabsGroup.setOnCheckedChangeListener((group, checkedId) -> {
+            activeTabId = checkedId;
+            rebuildActiveTab();
+            if (settingsScroll != null) settingsScroll.scrollTo(0, 0);
+        });
+
+        int initialTab = getIntent() != null
+                ? getIntent().getIntExtra(EXTRA_INITIAL_TAB, R.id.tab_display)
+                : R.id.tab_display;
+        if (initialTab != R.id.tab_display && initialTab != R.id.tab_graphics
+                && initialTab != R.id.tab_drivers && initialTab != R.id.tab_controls
+                && initialTab != R.id.tab_storage && initialTab != R.id.tab_advanced) {
+            initialTab = R.id.tab_display;
         }
-        if (showSavedToast) {
-            Toast.makeText(this, R.string.settings_saved_toast, Toast.LENGTH_SHORT).show();
-        }
-        finish();
+        refreshHeaderPill();
+        scanFilesMetadataAsync();
+        tabsGroup.check(initialTab);
     }
 
     @Override
-    public void onBackPressed() {
-        saveAndExit(false);
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) hideSystemUi();
     }
 
-    private void initViews() {
-        View btnBack = findViewById(R.id.btn_back);
-        if (btnBack != null) {
-            btnBack.setOnClickListener(v -> saveAndExit(false));
-        }
-
-        switchUseTurnip = findViewById(R.id.switch_use_turnip);
-        switchTurboMode = findViewById(R.id.switch_turbo_mode);
-        switchDisableDebug = findViewById(R.id.switch_disable_debug);
-        switchA6xxCompat = findViewById(R.id.switch_a6xx_compat);
-        spinnerRenderer = findViewById(R.id.spinner_renderer);
-        switchLowEndEffects = findViewById(R.id.switch_low_end_effects);
-        switchShowFps = findViewById(R.id.switch_show_fps);
-        spinnerFpsOpacity = findViewById(R.id.spinner_fps_opacity);
-        tvDriverStatus = findViewById(R.id.tv_settings_driver_name);
-        btnInstallDriverZip = findViewById(R.id.btn_install_driver_zip);
-        btnResetSystemDriver = findViewById(R.id.btn_reset_system_driver);
-
-        switchVirtualController = findViewById(R.id.switch_virtual_controller);
-        switchAutoHideHud = findViewById(R.id.switch_auto_hide_hud);
-        spinnerControllerOpacity = findViewById(R.id.spinner_controller_opacity);
-        switchTouchCameraSwipe = findViewById(R.id.switch_touch_camera_swipe);
-        seekbarCameraSensitivity = findViewById(R.id.seekbar_camera_sensitivity);
-        tvCameraSensitivityLabel = findViewById(R.id.tv_camera_sensitivity_label);
-        btnResetHudLayout = findViewById(R.id.btn_reset_hud_layout);
-
-        spinnerPerfProfile = findViewById(R.id.spinner_perf_profile);
-        spinnerFpsLimit = findViewById(R.id.spinner_fps_limit);
-        spinnerLauncherLanguage = findViewById(R.id.spinner_launcher_language);
-        spinnerGameLanguage = findViewById(R.id.spinner_game_language);
-        spinnerAspectRatio = findViewById(R.id.spinner_aspect_ratio);
-
-        spinnerResScale = findViewById(R.id.spinner_resolution_scale);
-        spinnerPresentEffect = findViewById(R.id.spinner_present_effect);
-        spinnerAnisotropic = findViewById(R.id.spinner_anisotropic);
-        spinnerVulkanPresentMode = findViewById(R.id.spinner_vulkan_present_mode);
-        switchAsyncShaders = findViewById(R.id.switch_async_shaders);
-        spinnerShaderThreads = findViewById(R.id.spinner_shader_threads);
-
-        tvDlcStatus = findViewById(R.id.tv_dlc_status);
-        tvDlcCompatNote = findViewById(R.id.tv_dlc_compat_note);
-        btnInstallDlcFile = findViewById(R.id.btn_install_dlc_file);
-        btnInstallDlcFolder = findViewById(R.id.btn_install_dlc_folder);
-        btnManageDlcs = findViewById(R.id.btn_manage_dlcs);
-        tvShaderCacheSize = findViewById(R.id.tv_shader_cache_size);
-        btnClearShaderCache = findViewById(R.id.btn_clear_shader_cache);
-        btnApplyQuickSettings = findViewById(R.id.btn_apply_quick_settings);
-        btnRestartApp = findViewById(R.id.btn_restart_app);
-        btnCheckUpdates = findViewById(R.id.btn_check_updates);
-
-        if (btnCheckUpdates != null) {
-            btnCheckUpdates.setOnClickListener(v -> AppUpdater.checkAndPromptUpdate(this, true));
-        }
-
-        if (btnRestartApp != null) {
-            btnRestartApp.setOnClickListener(v -> {
-                GameConfigManager.saveTomlConfig(this);
-                Toast.makeText(this, R.string.restarting_clean_process, Toast.LENGTH_SHORT).show();
-                RestartActivity.restart(this);
-            });
-        }
-    }
-
-    private void setupProfileAndLanguageSection() {
-        setupGuardedSpinner(spinnerPerfProfile, R.array.perf_profile_options,
-            GameConfigManager.getPerfProfileIdx(this), this::applyProfile);
-        findViewById(R.id.restore_profile).setOnClickListener(v ->
-                applyProfile(spinnerPerfProfile.getSelectedItemPosition()));
-
-        setupGuardedSpinner(spinnerFpsLimit, R.array.fps_limit_options,
-            GameConfigManager.getFpsLimitIdx(this),
-            position -> GameConfigManager.setFpsLimitIdx(SettingsActivity.this, position));
-
-        setupGuardedSpinner(spinnerLauncherLanguage, R.array.launcher_language_options,
-            LocaleHelper.indexForLanguage(LocaleHelper.getSelectedLanguage(this)),
-            position -> {
-                String current = LocaleHelper.getSelectedLanguage(SettingsActivity.this);
-                String chosen = LocaleHelper.languageForIndex(position);
-                if (!chosen.equals(current)) {
-                    LocaleHelper.setSelectedLanguage(SettingsActivity.this, chosen);
-                    recreate();
+    private void hideSystemUi() {
+        Window window = getWindow();
+        if (window == null) return;
+        try {
+            View decor = window.getDecorView();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                window.setDecorFitsSystemWindows(false);
+                WindowInsetsController c = decor.getWindowInsetsController();
+                if (c != null) {
+                    c.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                    c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
                 }
-            });
-
-        setupGuardedSpinner(spinnerGameLanguage, R.array.game_language_options,
-            GameConfigManager.getGameLanguageIdx(this),
-            position -> GameConfigManager.setGameLanguageIdx(SettingsActivity.this, position));
-
-        setupGuardedSpinner(spinnerAspectRatio, R.array.aspect_ratio_options,
-            GameConfigManager.getAspectRatioIdx(this),
-            position -> GameConfigManager.setAspectRatioIdx(SettingsActivity.this, position));
+            } else {
+                @SuppressWarnings("deprecation")
+                int flags = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                        | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_FULLSCREEN;
+                decor.setSystemUiVisibility(flags);
+            }
+        } catch (Throwable ignored) {}
     }
 
-    private void applyProfile(int position) {
-        GameConfigManager.applyPerfProfileDefaults(SettingsActivity.this, position);
-        setSpinnerSelectionSilently(spinnerFpsLimit, GameConfigManager.getFpsLimitIdx(SettingsActivity.this));
-        setSpinnerSelectionSilently(spinnerResScale, GameConfigManager.getResolutionScaleIdx(SettingsActivity.this));
-        setSpinnerSelectionSilently(spinnerAnisotropic, GameConfigManager.getAnisotropicIdx(SettingsActivity.this));
-        setSpinnerSelectionSilently(spinnerPresentEffect, GameConfigManager.getPresentEffectIdx(SettingsActivity.this));
-        setSpinnerSelectionSilently(spinnerShaderThreads, GameConfigManager.getPipelineThreadsIdx(SettingsActivity.this));
-        if (switchTurboMode != null) switchTurboMode.setChecked(GameConfigManager.isTurboEnabled(SettingsActivity.this));
-        if (switchAsyncShaders != null) switchAsyncShaders.setChecked(GameConfigManager.isAsyncShadersEnabled(SettingsActivity.this));
-        if (switchBatteryGuard != null) switchBatteryGuard.setChecked(false);
+    private void refreshHeaderPill() {
+        if (tvSettingsProfilePill == null) return;
+        DeviceAdvisor.Recommendation rec = DeviceAdvisor.inspect(this);
+        boolean matches = DeviceAdvisor.matchesCurrentConfig(this, rec);
+        if (matches) {
+            tvSettingsProfilePill.setText("✓ " + getString(R.string.opt_pill_auto_optimized));
+            tvSettingsProfilePill.setTextColor(0xFF7EE787);
+        } else {
+            tvSettingsProfilePill.setText(R.string.opt_pill_custom);
+            tvSettingsProfilePill.setTextColor(0xFFE59A30);
+        }
     }
 
-    private void setupDriverSection() {
-        boolean useTurnip = GameConfigManager.isTurnipEnabled(this);
-        boolean turbo = GameConfigManager.isTurboEnabled(this);
-        boolean disableDebug = GameConfigManager.isDisableDebug(this);
-        boolean a6xxCompat = GameConfigManager.isA6xxCompatEnabled(this);
+    private void rebuildActiveTab() {
+        optionsContainer.removeAllViews();
+        currentRows.clear();
+        selectedRowView = null;
 
-        if (switchUseTurnip != null) {
-            switchUseTurnip.setChecked(useTurnip);
-            switchUseTurnip.setOnCheckedChangeListener((bv, isChecked) -> {
-                GameConfigManager.setTurnipEnabled(this, isChecked);
-                if (isChecked) {
-                    GameConfigManager.markTurnipLaunchInProgress(this, false);
-                    boolean allowTurbo = BootPolicy.allowAdrenoTurbo(
-                            true, GameConfigManager.getDriverName(this), GameConfigManager.isMediaTek());
-                    GameConfigManager.setTurboEnabled(this, allowTurbo);
-                    if (switchTurboMode != null) switchTurboMode.setChecked(allowTurbo);
-                } else {
+        if (activeTabId == R.id.tab_drivers || activeTabId == R.id.tab_graphics) {
+            bindDriverVerdictBanner();
+            bannerDriverVerdict.setVisibility(View.VISIBLE);
+        } else {
+            bannerDriverVerdict.setVisibility(View.GONE);
+        }
+
+        if (activeTabId == R.id.tab_display) {
+            buildDisplayTab();
+        } else if (activeTabId == R.id.tab_graphics) {
+            buildGraphicsTab();
+        } else if (activeTabId == R.id.tab_drivers) {
+            buildDriversTab();
+        } else if (activeTabId == R.id.tab_controls) {
+            buildControlsTab();
+        } else if (activeTabId == R.id.tab_storage) {
+            scanFilesMetadataAsync();
+            buildFilesTab();
+        } else if (activeTabId == R.id.tab_advanced) {
+            buildAdvancedTab();
+        }
+
+        if (!currentRows.isEmpty()) {
+            View first = currentRows.get(0);
+            Object hintTag = first.getTag();
+            selectRow(first, hintTag instanceof String ? (String) hintTag : getString(R.string.console_hint_options));
+        }
+    }
+
+    private void bindDriverVerdictBanner() {
+        DeviceAdvisor.Recommendation rec = DeviceAdvisor.inspect(this);
+        String title;
+        String detail;
+        int color;
+        switch (rec.turnipAdvice) {
+            case AVOID_BLACK_SCREEN:
+                title = "⚠ " + getString(R.string.driver_verdict_avoid_title, rec.gpuLabel);
+                detail = getString(R.string.console_device_turnip_avoid);
+                color = 0xFFFFA657;
+                break;
+            case NOT_SUPPORTED_MALI:
+                title = "✓ " + getString(R.string.driver_verdict_mali_title, rec.gpuLabel);
+                detail = getString(R.string.console_device_turnip_mali);
+                color = 0xFF7EE787;
+                break;
+            case OPTIONAL_COMPAT:
+                title = "💡 " + getString(R.string.driver_verdict_a6xx_title, rec.gpuLabel);
+                detail = getString(R.string.driver_verdict_a6xx_detail, rec.optionalDriverHint);
+                color = 0xFFE59A30;
+                break;
+            case OPTIONAL_BOOST:
+            default:
+                title = "✓ " + getString(R.string.driver_verdict_none_needed_title, rec.gpuLabel);
+                detail = getString(R.string.driver_verdict_optional_detail, rec.optionalDriverHint);
+                color = 0xFF7EE787;
+                break;
+        }
+        tvDriverVerdictTitle.setText(title);
+        tvDriverVerdictTitle.setTextColor(color);
+        tvDriverVerdictDetail.setText(detail);
+    }
+
+    // ==================== TAB 1: DISPLAY & LANGUAGE ====================
+    private void buildDisplayTab() {
+        addCycleRow(
+                getString(R.string.opt_resolution),
+                getResources().getStringArray(R.array.resolution_scale_options),
+                GameConfigManager.getResolutionScaleIdx(this),
+                getString(R.string.desc_resolution_scale),
+                idx -> {
+                    GameConfigManager.setResolutionScaleIdx(this, idx);
+                    DeviceAdvisor.markUserCustomized(this);
+                    refreshHeaderPill();
+                });
+
+        addCycleRow(
+                getString(R.string.opt_fps_target),
+                getResources().getStringArray(R.array.fps_limit_options),
+                GameConfigManager.getFpsLimitIdx(this),
+                getString(R.string.desc_fps_limit),
+                idx -> {
+                    GameConfigManager.setFpsLimitIdx(this, idx);
+                    DeviceAdvisor.markUserCustomized(this);
+                    refreshHeaderPill();
+                });
+
+        addCycleRow(
+                getString(R.string.opt_aspect_ratio),
+                getResources().getStringArray(R.array.aspect_ratio_options),
+                GameConfigManager.getAspectRatioIdx(this),
+                getString(R.string.desc_aspect_ratio),
+                idx -> GameConfigManager.setAspectRatioIdx(this, idx));
+
+        addToggleRow(
+                getString(R.string.opt_fps_counter),
+                GameConfigManager.isShowFpsEnabled(this),
+                getString(R.string.desc_fps_counter),
+                enabled -> GameConfigManager.setShowFpsEnabled(this, enabled));
+
+        int curFpsOp = GameConfigManager.getFpsOpacity(this);
+        int fpsOpIdx = curFpsOp == 100 ? 1 : (curFpsOp == 60 ? 2 : (curFpsOp == 35 ? 3 : 0));
+        addCycleRow(
+                getString(R.string.opt_fps_opacity),
+                getResources().getStringArray(R.array.fps_opacity_options),
+                fpsOpIdx,
+                getString(R.string.desc_fps_counter),
+                idx -> {
+                    int op = idx == 1 ? 100 : (idx == 2 ? 60 : (idx == 3 ? 35 : 90));
+                    GameConfigManager.setFpsOpacity(this, op);
+                });
+
+        addCycleRow(
+                getString(R.string.opt_launcher_lang),
+                getResources().getStringArray(R.array.launcher_language_options),
+                LocaleHelper.indexForLanguage(LocaleHelper.getSelectedLanguage(this)),
+                getString(R.string.desc_launcher_language),
+                idx -> {
+                    String current = LocaleHelper.getSelectedLanguage(this);
+                    String chosen = LocaleHelper.languageForIndex(idx);
+                    if (!chosen.equals(current)) {
+                        LocaleHelper.setSelectedLanguage(this, chosen);
+                        recreate();
+                    }
+                });
+
+        addCycleRow(
+                getString(R.string.opt_game_lang),
+                getResources().getStringArray(R.array.game_language_options),
+                GameConfigManager.getGameLanguageIdx(this),
+                getString(R.string.desc_game_language),
+                idx -> GameConfigManager.setGameLanguageIdx(this, idx));
+    }
+
+    // ==================== TAB 2: GRAPHICS ====================
+    private void buildGraphicsTab() {
+        addCycleRow(
+                getString(R.string.renderer_title),
+                getResources().getStringArray(R.array.renderer_modes),
+                RendererSession.mode(this),
+                getString(R.string.renderer_help),
+                mode -> {
+                    GameConfigManager.setRendererMode(this, mode);
+                    GameConfigManager.saveTomlConfig(this);
+                    DeviceAdvisor.markUserCustomized(this);
+                    refreshHeaderPill();
+                    rebuildActiveTab();
+                });
+
+        RendererSession.Plan plan = RendererSession.preview(this, RendererSession.preferredEngine(this), false);
+        String plannedLabel = RendererSession.label(this, plan.plannedRenderer)
+                + (plan.safe ? " · SAFE" : "")
+                + (plan.learnedFallback ? " · FALLBACK" : "");
+        addActionRow(
+                getString(R.string.opt_planned_renderer),
+                plannedLabel,
+                getString(R.string.console_device_next_launch_fmt,
+                        RendererSession.label(this, plan.requestedMode),
+                        RendererSession.label(this, plan.plannedRenderer)),
+                plan.safe || plan.learnedFallback ? 0xFFFFA657 : 0xFF7EE787,
+                null);
+
+        addCycleRow(
+                getString(R.string.opt_quick_profile),
+                getResources().getStringArray(R.array.perf_profile_options),
+                GameConfigManager.getPerfProfileIdx(this),
+                getString(R.string.desc_perf_profile),
+                idx -> {
+                    GameConfigManager.applyPerfProfileDefaults(this, idx);
+                    DeviceAdvisor.markUserCustomized(this);
+                    refreshHeaderPill();
+                });
+
+        addToggleRow(
+                getString(R.string.opt_light_effects),
+                GameConfigManager.isLowEndEffectsEnabled(this),
+                getString(R.string.desc_low_end_effects),
+                enabled -> {
+                    GameConfigManager.setLowEndEffectsEnabled(this, enabled);
+                    GameConfigManager.saveTomlConfig(this);
+                    DeviceAdvisor.markUserCustomized(this);
+                    refreshHeaderPill();
+                });
+
+        addCycleRow(
+                getString(R.string.opt_present_effect),
+                getResources().getStringArray(R.array.present_effect_options),
+                GameConfigManager.getPresentEffectIdx(this),
+                getString(R.string.desc_present_effect),
+                idx -> GameConfigManager.setPresentEffectIdx(this, idx));
+
+        addCycleRow(
+                getString(R.string.opt_anisotropic),
+                getResources().getStringArray(R.array.anisotropic_options),
+                GameConfigManager.getAnisotropicIdx(this),
+                getString(R.string.desc_anisotropic),
+                idx -> GameConfigManager.setAnisotropicIdx(this, idx));
+
+        boolean rescueOn = RendererSession.prefs(this).getBoolean(RendererSession.RESCUE, false);
+        addToggleRow(
+                getString(R.string.rescue_next),
+                rescueOn,
+                getString(R.string.rescue_next_help),
+                checked -> {
+                    RendererSession.prefs(this).edit().putBoolean(RendererSession.RESCUE, checked).apply();
+                    refreshHeaderPill();
+                    rebuildActiveTab();
+                });
+    }
+
+    // ==================== TAB 3: DRIVERS ====================
+    private void buildDriversTab() {
+        String activeDesc = GameConfigManager.getActiveDriverDescription(this);
+        addActionRow(
+                getString(R.string.opt_active_driver),
+                activeDesc,
+                getString(R.string.desc_custom_turnip_driver),
+                GameConfigManager.isTurnipEnabled(this) ? 0xFF7EE787 : 0xFFD4A762,
+                null);
+
+        addToggleRow(
+                getString(R.string.label_custom_turnip_driver),
+                GameConfigManager.isTurnipEnabled(this),
+                getString(R.string.desc_custom_turnip_driver),
+                enabled -> {
+                    GameConfigManager.setTurnipEnabled(this, enabled);
+                    if (enabled) {
+                        GameConfigManager.markTurnipLaunchInProgress(this, false);
+                        boolean allowTurbo = BootPolicy.allowAdrenoTurbo(
+                                true, GameConfigManager.getDriverName(this), GameConfigManager.isMediaTek());
+                        GameConfigManager.setTurboEnabled(this, allowTurbo);
+                    } else {
+                        GameConfigManager.setTurboEnabled(this, false);
+                    }
+                    DeviceAdvisor.markUserCustomized(this);
+                    refreshHeaderPill();
+                    Toast.makeText(this,
+                            enabled ? R.string.driver_turnip_enabled : R.string.driver_system_enabled,
+                            Toast.LENGTH_SHORT).show();
+                    rebuildActiveTab();
+                });
+
+        addActionRow(
+                getString(R.string.opt_install_turnip),
+                ".zip",
+                getString(R.string.select_driver_zip_toast),
+                0xFFE59A30,
+                this::launchDriverPicker);
+
+        addActionRow(
+                getString(R.string.opt_restore_system_driver),
+                getString(R.string.gpu_driver_system_short),
+                getString(R.string.system_driver_restored),
+                0xFF7EE787,
+                () -> {
+                    GameConfigManager.setTurnipEnabled(this, false);
                     GameConfigManager.setTurboEnabled(this, false);
-                    if (switchTurboMode != null) switchTurboMode.setChecked(false);
-                }
-                updateDriverStatusText();
-                int msgRes = isChecked ? R.string.driver_turnip_enabled : R.string.driver_system_enabled;
-                Toast.makeText(this, msgRes, Toast.LENGTH_SHORT).show();
-            });
-        }
+                    GameConfigManager.markTurnipLaunchInProgress(this, false);
+                    refreshHeaderPill();
+                    Toast.makeText(this, R.string.system_driver_restored, Toast.LENGTH_SHORT).show();
+                    rebuildActiveTab();
+                });
 
-        if (switchTurboMode != null) {
-            switchTurboMode.setChecked(turbo);
-            switchTurboMode.setOnCheckedChangeListener((bv, isChecked) -> {
-                GameConfigManager.setTurboEnabled(this, isChecked);
-            });
-        }
+        addToggleRow(
+                getString(R.string.label_a6xx_compat),
+                GameConfigManager.isA6xxCompatEnabled(this),
+                getString(R.string.desc_a6xx_compat),
+                enabled -> {
+                    GameConfigManager.setA6xxCompatEnabled(this, enabled);
+                    DeviceAdvisor.markUserCustomized(this);
+                    Toast.makeText(this,
+                            enabled ? R.string.a6xx_compat_enabled : R.string.a6xx_compat_disabled,
+                            Toast.LENGTH_SHORT).show();
+                });
 
-        if (switchDisableDebug != null) {
-            switchDisableDebug.setChecked(disableDebug);
-            switchDisableDebug.setOnCheckedChangeListener((bv, isChecked) -> {
-                GameConfigManager.setDisableDebug(this, isChecked);
-            });
-        }
-
-        if (switchA6xxCompat != null) {
-            switchA6xxCompat.setChecked(a6xxCompat);
-            switchA6xxCompat.setOnCheckedChangeListener((bv, isChecked) -> {
-                GameConfigManager.setA6xxCompatEnabled(this, isChecked);
-                updateDriverStatusText();
-                int msgRes = isChecked
-                    ? R.string.a6xx_compat_enabled
-                    : R.string.a6xx_compat_disabled;
-                Toast.makeText(this, msgRes, Toast.LENGTH_SHORT).show();
-            });
-        }
-
-        setupGuardedSpinner(spinnerRenderer, R.array.renderer_modes, initialRendererMode, mode -> {
-            GameConfigManager.setRendererMode(this, mode);
-            GameConfigManager.saveTomlConfig(this);
-            updateRendererInfo();
-        });
-        updateRendererInfo();
-        SwitchCompat rescue = findViewById(R.id.renderer_rescue);
-        rescue.setChecked(RendererSession.prefs(this).getBoolean(RendererSession.RESCUE, false));
-        rescue.setOnCheckedChangeListener((v, checked) ->
-                RendererSession.prefs(this).edit().putBoolean(RendererSession.RESCUE, checked).apply());
-
-        if (switchLowEndEffects != null) {
-            switchLowEndEffects.setChecked(GameConfigManager.isLowEndEffectsEnabled(this));
-            switchLowEndEffects.setOnCheckedChangeListener((bv, isChecked) -> {
-                GameConfigManager.setLowEndEffectsEnabled(this, isChecked);
-                GameConfigManager.saveTomlConfig(this);
-                int msgRes = isChecked
-                    ? R.string.low_end_effects_enabled_toast
-                    : R.string.low_end_effects_disabled_toast;
-                Toast.makeText(this, msgRes, Toast.LENGTH_LONG).show();
-            });
-        }
-
-        if (switchShowFps != null) {
-            switchShowFps.setChecked(GameConfigManager.isShowFpsEnabled(this));
-            switchShowFps.setOnCheckedChangeListener((bv, isChecked) -> {
-                GameConfigManager.setShowFpsEnabled(this, isChecked);
-                if (spinnerFpsOpacity != null) spinnerFpsOpacity.setEnabled(isChecked);
-            });
-        }
-
-        if (spinnerFpsOpacity != null) {
-            int currentFpsOp = GameConfigManager.getFpsOpacity(this);
-            int fpsOpPos = (currentFpsOp == 100) ? 1 : (currentFpsOp == 60 ? 2 : (currentFpsOp == 35 ? 3 : 0));
-            setupGuardedSpinner(spinnerFpsOpacity, R.array.fps_opacity_options, fpsOpPos, position -> {
-                int op = (position == 1) ? 100 : (position == 2 ? 60 : (position == 3 ? 35 : 90));
-                GameConfigManager.setFpsOpacity(SettingsActivity.this, op);
-            });
-            spinnerFpsOpacity.setEnabled(GameConfigManager.isShowFpsEnabled(this));
-        }
-
-        if (btnInstallDriverZip != null) {
-            btnInstallDriverZip.setOnClickListener(v -> launchDriverPicker());
-        }
-
-        if (btnResetSystemDriver != null) {
-            btnResetSystemDriver.setOnClickListener(v -> {
-                GameConfigManager.setTurnipEnabled(this, false);
-                GameConfigManager.markTurnipLaunchInProgress(this, false);
-                if (switchUseTurnip != null) switchUseTurnip.setChecked(false);
-                updateDriverStatusText();
-                Toast.makeText(this, R.string.system_driver_restored, Toast.LENGTH_SHORT).show();
-            });
-        }
-
-        updateDriverStatusText();
+        addToggleRow(
+                getString(R.string.label_turbo_mode),
+                GameConfigManager.isTurboEnabled(this),
+                getString(R.string.desc_turbo_mode),
+                enabled -> GameConfigManager.setTurboEnabled(this, enabled));
     }
 
-    private void updateDriverStatusText() {
-        if (tvDriverStatus == null) return;
-        tvDriverStatus.setText(GameConfigManager.getActiveDriverDescription(this));
-        boolean active = GameConfigManager.isTurnipEnabled(this) && GameConfigManager.hasCustomDriverInstalled(this);
-        tvDriverStatus.setTextColor(active ? 0xFF7EE787 : 0xFF8B949E);
+    // ==================== TAB 4: CONTROLS ====================
+    private void buildControlsTab() {
+        addToggleRow(
+                getString(R.string.label_show_touch_controls),
+                GameConfigManager.isShowVirtualController(this),
+                getString(R.string.desc_show_touch_controls),
+                enabled -> GameConfigManager.setShowVirtualController(this, enabled));
+
+        addToggleRow(
+                getString(R.string.opt_auto_hide_hud),
+                GameConfigManager.isAutoHideHudEnabled(this),
+                getString(R.string.desc_auto_hide_hud),
+                enabled -> GameConfigManager.setAutoHideHudEnabled(this, enabled));
+
+        int curOp = GameConfigManager.getControllerOpacity(this);
+        int ctrlOpIdx = curOp == 100 ? 1 : (curOp == 50 ? 2 : (curOp == 25 ? 3 : 0));
+        addCycleRow(
+                getString(R.string.label_controller_opacity),
+                getResources().getStringArray(R.array.controller_opacity_options),
+                ctrlOpIdx,
+                getString(R.string.desc_show_touch_controls),
+                idx -> {
+                    int op = idx == 1 ? 100 : (idx == 2 ? 50 : (idx == 3 ? 25 : 70));
+                    GameConfigManager.setControllerOpacity(this, op);
+                });
+
+        addToggleRow(
+                getString(R.string.label_touch_camera_swipe),
+                GameConfigManager.isTouchCameraSwipeEnabled(this),
+                getString(R.string.desc_touch_camera_swipe),
+                enabled -> GameConfigManager.setTouchCameraSwipeEnabled(this, enabled));
+
+        final int[] sensSteps = {50, 75, 100, 120, 135, 150, 175, 200, 250, 300};
+        String[] sensLabels = new String[sensSteps.length];
+        int curSens = GameConfigManager.getCameraSensitivity(this);
+        int bestSensIdx = 4;
+        int bestDiff = Integer.MAX_VALUE;
+        for (int i = 0; i < sensSteps.length; i++) {
+            sensLabels[i] = sensSteps[i] + "%";
+            int diff = Math.abs(sensSteps[i] - curSens);
+            if (diff < bestDiff) {
+                bestDiff = diff;
+                bestSensIdx = i;
+            }
+        }
+        addCycleRow(
+                getString(R.string.opt_camera_sensitivity),
+                sensLabels,
+                bestSensIdx,
+                getString(R.string.desc_touch_camera_swipe),
+                idx -> GameConfigManager.setCameraSensitivity(this, sensSteps[idx]));
+
+        addActionRow(
+                getString(R.string.opt_reset_hud),
+                "",
+                getString(R.string.hud_layout_reset_toast),
+                0xFFE59A30,
+                () -> {
+                    GameConfigManager.resetAllHudTransforms(this);
+                    Toast.makeText(this, R.string.hud_layout_reset_toast, Toast.LENGTH_SHORT).show();
+                });
+    }
+
+    // ==================== TAB 5: FILES, TU2 & DLC ====================
+    private void buildFilesTab() {
+        addActionRow(
+                getString(R.string.patch_select),
+                cachedEditionBadge,
+                getString(R.string.patch_guide),
+                "TU2".equals(cachedEditionBadge) ? 0xFF7EE787 : 0xFFE59A30,
+                this::promptTu2PatchImport);
+
+        if (cachedHasRemovablePatch) {
+            addActionRow(
+                    getString(R.string.console_gd_disable_tu2),
+                    "Base 1.0",
+                    getString(R.string.console_gd_disable_tu2_confirm),
+                    0xFFFFA657,
+                    this::disableTu2PatchWithConfirmation);
+        }
+
+        addActionRow(
+                getString(R.string.opt_install_dlc_file),
+                "STFS / .zip",
+                getString(R.string.desc_dlc_packs),
+                0xFFE59A30,
+                () -> {
+                    Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    intent.addCategory(Intent.CATEGORY_OPENABLE);
+                    intent.setType("*/*");
+                    intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                    startActivityForResult(intent, REQUEST_CODE_DLC_FILE);
+                });
+
+        addActionRow(
+                getString(R.string.opt_install_dlc_folder),
+                "454108CF",
+                getString(R.string.desc_dlc_packs),
+                0xFFD4A762,
+                () -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQUEST_CODE_DLC_FOLDER));
+
+        addActionRow(
+                getString(R.string.opt_manage_dlc),
+                cachedDlcBadgeText,
+                getString(R.string.dlc_compat_tu2_note),
+                0xFF7EE787,
+                this::showManageDlcsDialog);
+
+        addActionRow(
+                getString(R.string.btn_clear_shader_cache),
+                cachedCacheSizeText,
+                getString(R.string.desc_shader_cache_benefit),
+                0xFFF27970,
+                () -> {
+                    GameConfigManager.clearCache(this);
+                    Toast.makeText(this, R.string.cache_cleared_toast, Toast.LENGTH_SHORT).show();
+                    scanFilesMetadataAsync();
+                });
+
+        addActionRow(
+                getString(R.string.console_updates_check_btn),
+                "GitHub",
+                getString(R.string.console_hint_updates),
+                0xFFE59A30,
+                () -> AppUpdater.checkAndPromptUpdate(this, true));
+    }
+
+    // ==================== TAB 6: ADVANCED ====================
+    private void buildAdvancedTab() {
+        addToggleRow(
+                getString(R.string.label_async_shaders),
+                GameConfigManager.isAsyncShadersEnabled(this),
+                getString(R.string.desc_async_shaders),
+                enabled -> GameConfigManager.setAsyncShadersEnabled(this, enabled));
+
+        addCycleRow(
+                getString(R.string.opt_shader_threads),
+                getResources().getStringArray(R.array.shader_threads_options),
+                GameConfigManager.getPipelineThreadsIdx(this),
+                getString(R.string.desc_async_shaders),
+                idx -> GameConfigManager.setPipelineThreadsIdx(this, idx));
+
+        addCycleRow(
+                getString(R.string.opt_vulkan_present),
+                getResources().getStringArray(R.array.vulkan_present_mode_options),
+                GameConfigManager.getVulkanPresentModeIdx(this),
+                getString(R.string.desc_vulkan_present_mode),
+                idx -> GameConfigManager.setVulkanPresentModeIdx(this, idx));
+
+        SharedPreferences prefs = getSharedPreferences(MainActivity.PREF_NAME, MODE_PRIVATE);
+        addToggleRow(
+                getString(R.string.battery_guard),
+                prefs.getBoolean("battery_guard", false),
+                getString(R.string.desc_fps_limit),
+                checked -> prefs.edit().putBoolean("battery_guard", checked).apply());
+
+        addToggleRow(
+                getString(R.string.label_disable_logs),
+                GameConfigManager.isDisableDebug(this),
+                getString(R.string.desc_disable_logs),
+                enabled -> GameConfigManager.setDisableDebug(this, enabled));
+
+        addActionRow(
+                getString(R.string.btn_restart_app),
+                "",
+                getString(R.string.restarting_clean_process),
+                0xFFE59A30,
+                () -> {
+                    GameConfigManager.saveTomlConfig(this);
+                    Toast.makeText(this, R.string.restarting_clean_process, Toast.LENGTH_SHORT).show();
+                    RestartActivity.restart(this);
+                });
+    }
+
+    // ==================== REUSABLE CONSOLE ROW BUILDERS ====================
+    private interface IntConsumer { void accept(int value); }
+    private interface BoolConsumer { void accept(boolean value); }
+
+    private void addCycleRow(String label, String[] options, int initialIdx, String hint, IntConsumer onChange) {
+        if (options == null || options.length == 0) return;
+        final int[] cur = {Math.max(0, Math.min(initialIdx, options.length - 1))};
+
+        View row = inflateOptionRow(label, hint);
+        View stepper = row.findViewById(R.id.layout_opt_stepper);
+        TextView btnPrev = row.findViewById(R.id.btn_opt_prev);
+        TextView tvVal = row.findViewById(R.id.tv_opt_value);
+        TextView btnNext = row.findViewById(R.id.btn_opt_next);
+        stepper.setVisibility(View.VISIBLE);
+        tvVal.setText(options[cur[0]]);
+
+        Runnable stepNext = () -> {
+            selectRow(row, hint);
+            cur[0] = (cur[0] + 1) % options.length;
+            tvVal.setText(options[cur[0]]);
+            onChange.accept(cur[0]);
+        };
+        Runnable stepPrev = () -> {
+            selectRow(row, hint);
+            cur[0] = (cur[0] - 1 + options.length) % options.length;
+            tvVal.setText(options[cur[0]]);
+            onChange.accept(cur[0]);
+        };
+
+        btnPrev.setOnClickListener(v -> stepPrev.run());
+        btnNext.setOnClickListener(v -> stepNext.run());
+        row.setOnClickListener(v -> stepNext.run());
+    }
+
+    private void addToggleRow(String label, boolean initialValue, String hint, BoolConsumer onChange) {
+        final boolean[] cur = {initialValue};
+        final String onStr = getString(R.string.opt_state_on);
+        final String offStr = getString(R.string.opt_state_off);
+
+        View row = inflateOptionRow(label, hint);
+        View stepper = row.findViewById(R.id.layout_opt_stepper);
+        TextView btnPrev = row.findViewById(R.id.btn_opt_prev);
+        TextView tvVal = row.findViewById(R.id.tv_opt_value);
+        TextView btnNext = row.findViewById(R.id.btn_opt_next);
+        stepper.setVisibility(View.VISIBLE);
+
+        Runnable render = () -> {
+            tvVal.setText(cur[0] ? onStr : offStr);
+            tvVal.setTextColor(cur[0] ? 0xFF7EE787 : 0xFFB8A896);
+        };
+        render.run();
+
+        Runnable toggle = () -> {
+            selectRow(row, hint);
+            cur[0] = !cur[0];
+            render.run();
+            onChange.accept(cur[0]);
+        };
+
+        btnPrev.setOnClickListener(v -> toggle.run());
+        btnNext.setOnClickListener(v -> toggle.run());
+        row.setOnClickListener(v -> toggle.run());
+    }
+
+    private void addActionRow(String label, String badge, String hint, int badgeColor, Runnable onClick) {
+        View row = inflateOptionRow(label, hint);
+        View actionBox = row.findViewById(R.id.layout_opt_action);
+        TextView tvBadge = row.findViewById(R.id.tv_opt_action_badge);
+        TextView tvChevron = row.findViewById(R.id.tv_opt_action_chevron);
+        actionBox.setVisibility(View.VISIBLE);
+        tvBadge.setText(badge != null ? badge : "");
+        tvBadge.setTextColor(badgeColor);
+        tvChevron.setVisibility(onClick != null ? View.VISIBLE : View.INVISIBLE);
+
+        row.setOnClickListener(v -> {
+            selectRow(row, hint);
+            if (onClick != null) onClick.run();
+        });
+    }
+
+    private View inflateOptionRow(String label, String hint) {
+        if (!currentRows.isEmpty()) {
+            View divider = new View(this);
+            divider.setLayoutParams(new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, 1));
+            divider.setBackgroundColor(0x22F4E7D1);
+            optionsContainer.addView(divider);
+        }
+        View row = LayoutInflater.from(this).inflate(R.layout.item_console_option, optionsContainer, false);
+        TextView tvLabel = row.findViewById(R.id.tv_opt_label);
+        tvLabel.setText(label.toUpperCase(Locale.getDefault()));
+        row.setTag(hint);
+        row.setOnFocusChangeListener((v, hasFocus) -> {
+            if (hasFocus) selectRow(row, hint);
+        });
+        optionsContainer.addView(row);
+        currentRows.add(row);
+        return row;
+    }
+
+    private void selectRow(View row, String hint) {
+        if (selectedRowView != null && selectedRowView != row) {
+            selectedRowView.setBackgroundResource(R.drawable.bg_console_row_idle);
+        }
+        selectedRowView = row;
+        if (row != null) {
+            row.setBackgroundResource(R.drawable.bg_console_row_selected);
+        }
+        if (tvSettingsHint != null && hint != null) {
+            tvSettingsHint.setText(hint);
+        }
+    }
+
+    // ==================== ASYNC FILES / DLC / TU2 / DRIVER ACTIONS ====================
+    private void scanFilesMetadataAsync() {
+        final int token = ++scanToken;
+        final Context app = getApplicationContext();
+        new Thread(() -> {
+            long cacheBytes = GameConfigManager.getCacheSizeBytes(app);
+            File storage = GameConfigManager.getStorageDir(app);
+            File userData = GameConfigManager.getUserDataDir(app);
+            List<DlcManager.InstalledDlc> dlcs = DlcManager.listInstalledDlcs(storage, userData);
+            File gameDir = GameConfigManager.getGameDir(app);
+            XexInspector.Result xex = XexInspector.inspectDirectory(gameDir);
+            final boolean hasPatch = (gameDir != null && XexInspector.findDefaultXexpInDir(gameDir) != null);
+            final String cacheStr = getString(R.string.cache_size_format, cacheBytes / (1024.0 * 1024.0));
+            final String dlcStr = dlcs.isEmpty()
+                    ? getString(R.string.dlc_status_none)
+                    : String.valueOf(dlcs.size()) + " DLC";
+            final String edition = (xex != null && xex.useTu2Engine()) ? "TU2" : "Base 1.0";
+            runOnUiThread(() -> {
+                if (token != scanToken || isFinishing() || isDestroyed()) return;
+                cachedCacheSizeText = cacheStr;
+                cachedDlcBadgeText = dlcStr;
+                cachedEditionBadge = edition;
+                cachedHasRemovablePatch = hasPatch;
+                if (activeTabId == R.id.tab_storage) {
+                    rebuildActiveTab();
+                }
+            });
+        }, "SettingsFilesScan").start();
     }
 
     private void launchDriverPicker() {
@@ -415,91 +815,41 @@ public class SettingsActivity extends AppCompatActivity {
         startActivityForResult(intent, REQUEST_CODE_DRIVER_ZIP);
     }
 
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQUEST_CODE_UPDATE_PATCH) {
-            if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null)
-                importUpdatePatch(data.getData());
+    private void promptTu2PatchImport() {
+        if (MainActivity.isSessionActive()) {
+            Toast.makeText(this, R.string.patch_running, Toast.LENGTH_LONG).show();
             return;
         }
-        if (requestCode == REQUEST_CODE_DRIVER_ZIP && resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
-            Uri uri = data.getData();
-            Toast.makeText(this, R.string.extracting_driver_package, Toast.LENGTH_SHORT).show();
-            new Thread(() -> {
-                try {
-                    String driverName = GameConfigManager.extractDriverZip(this, uri);
-                    runOnUiThread(() -> {
-                        if (driverName != null) {
-                            if (switchUseTurnip != null) switchUseTurnip.setChecked(true);
-                            if (switchTurboMode != null) switchTurboMode.setChecked(GameConfigManager.isTurboEnabled(this));
-                            updateDriverStatusText();
-                            Toast.makeText(this, getString(R.string.driver_installed_success, driverName), Toast.LENGTH_LONG).show();
-                        } else {
-                            Toast.makeText(this, R.string.no_vulkan_lib_found, Toast.LENGTH_LONG).show();
-                        }
-                    });
-                } catch (Exception e) {
-                    runOnUiThread(() -> {
-                        Toast.makeText(this, getString(R.string.error_extracting_driver, e.getMessage()), Toast.LENGTH_LONG).show();
-                    });
-                }
-            }).start();
-        } else if (requestCode == REQUEST_CODE_DLC_FILE && resultCode == Activity.RESULT_OK && data != null) {
-            final java.util.List<Uri> uris = new java.util.ArrayList<>();
-            if (data.getClipData() != null) {
-                int count = data.getClipData().getItemCount();
-                for (int i = 0; i < count; i++) {
-                    Uri u = data.getClipData().getItemAt(i).getUri();
-                    if (u != null) uris.add(u);
-                }
-            } else if (data.getData() != null) {
-                uris.add(data.getData());
-            }
-            if (!uris.isEmpty()) {
-                Toast.makeText(this, R.string.dlc_installing_toast, Toast.LENGTH_SHORT).show();
-                new Thread(() -> {
-                    DlcManager.ImportResult agg = new DlcManager.ImportResult();
-                    for (Uri u : uris) {
-                        agg.merge(DlcManager.importFromUri(getApplicationContext(), u));
-                    }
-                    if (agg.totalSuccess() > 0) {
-                        GameConfigManager.saveTomlConfig(getApplicationContext());
-                    }
-                    runOnUiThread(() -> onDlcImportComplete(agg));
-                }, "DlcFileImport").start();
-            }
-        } else if (requestCode == REQUEST_CODE_DLC_FOLDER && resultCode == Activity.RESULT_OK
-                && data != null && data.getData() != null) {
-            final Uri treeUri = data.getData();
-            Toast.makeText(this, R.string.dlc_installing_toast, Toast.LENGTH_SHORT).show();
-            new Thread(() -> {
-                DlcManager.ImportResult res = DlcManager.importFromTreeUri(getApplicationContext(), treeUri);
-                if (res.totalSuccess() > 0) {
-                    GameConfigManager.saveTomlConfig(getApplicationContext());
-                }
-                runOnUiThread(() -> onDlcImportComplete(res));
-            }, "DlcFolderImport").start();
-        }
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.patch_select)
+                .setMessage(R.string.patch_guide)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(android.R.string.ok, (d, w) ->
+                        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                                .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), REQUEST_CODE_UPDATE_PATCH))
+                .show();
     }
 
-    private void updateRendererInfo() {
-        RendererPolicy device = RendererSession.hardware(this);
-        TextView info = findViewById(R.id.renderer_advice);
-        String gpu = device.gpu.isEmpty() ? getString(R.string.renderer_unknown) : device.gpu;
-        String advice = getString(R.string.renderer_advice, RendererSession.soc(), gpu,
-                RendererSession.label(this, device.recommended), device.edge);
-        if (device.experimental) advice += "\n" + getString(R.string.renderer_experimental);
-        int active = MainActivity.activeRenderer();
-        int last = RendererSession.last(this);
-        if (active > 0 || last > 0) {
-            advice += "\n" + getString(active > 0 ? R.string.renderer_active : R.string.renderer_last,
-                    RendererSession.label(this, active > 0 ? active : last));
+    private void disableTu2PatchWithConfirmation() {
+        if (MainActivity.isSessionActive()) {
+            Toast.makeText(this, R.string.patch_running, Toast.LENGTH_LONG).show();
+            return;
         }
-        info.setText(advice);
-        if (switchLowEndEffects != null)
-            switchLowEndEffects.setEnabled(active == RendererPolicy.NATIVE ||
-                    RendererSession.mode(this) != RendererPolicy.XENOS);
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.console_gd_disable_tu2)
+                .setMessage(R.string.console_gd_disable_tu2_confirm)
+                .setNegativeButton(R.string.cancel_btn, null)
+                .setPositiveButton(android.R.string.ok, (d, w) -> {
+                    boolean disabled = PatchImport.disableInstalledPatch(GameConfigManager.getGameDir(this));
+                    Toast.makeText(this,
+                            disabled ? R.string.console_gd_disable_tu2_done : R.string.console_gd_disable_tu2_none,
+                            Toast.LENGTH_LONG).show();
+                    scanFilesMetadataAsync();
+                    if (disabled && MainActivity.hasLaunchedEngineInProcess()) {
+                        RestartActivity.restart(this);
+                    }
+                })
+                .show();
     }
 
     private void importUpdatePatch(Uri uri) {
@@ -510,100 +860,79 @@ public class SettingsActivity extends AppCompatActivity {
         Context app = getApplicationContext();
         new Thread(() -> {
             int message;
-            try (java.io.InputStream input = app.getContentResolver().openInputStream(uri)) {
+            try (InputStream input = app.getContentResolver().openInputStream(uri)) {
                 PatchImport.Result result = PatchImport.install(GameConfigManager.getGameDir(app), input);
                 message = result == PatchImport.Result.INSTALLED ? R.string.patch_added :
                         result == PatchImport.Result.EXISTS ? R.string.patch_exists : R.string.patch_mismatch;
-            } catch (java.io.IOException | RuntimeException e) {
+            } catch (Exception e) {
                 message = R.string.patch_failed;
             }
             final int text = message;
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
-                updateDlcStatusDisplay();
-                new androidx.appcompat.app.AlertDialog.Builder(this)
+                scanFilesMetadataAsync();
+                new AlertDialog.Builder(this)
                         .setTitle(R.string.patch_select).setMessage(text)
                         .setPositiveButton(android.R.string.ok, null).show();
             });
         }, "ImportUpdatePatch").start();
     }
 
-    private void setupDlcSection() {
-        findViewById(R.id.btn_update_patch).setOnClickListener(v -> {
-            if (MainActivity.isSessionActive()) {
-                Toast.makeText(this, R.string.patch_running, Toast.LENGTH_LONG).show();
-                return;
-            }
-            new androidx.appcompat.app.AlertDialog.Builder(this)
-                    .setTitle(R.string.patch_select).setMessage(R.string.patch_guide)
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .setPositiveButton(android.R.string.ok, (dialog, which) ->
-                        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                                .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), REQUEST_CODE_UPDATE_PATCH))
-                    .show();
-        });
-        if (btnInstallDlcFile != null) {
-            btnInstallDlcFile.setOnClickListener(v -> {
-                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                intent.addCategory(Intent.CATEGORY_OPENABLE);
-                intent.setType("*/*");
-                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
-                startActivityForResult(intent, REQUEST_CODE_DLC_FILE);
-            });
-        }
-        if (btnInstallDlcFolder != null) {
-            btnInstallDlcFolder.setOnClickListener(v -> {
-                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
-                startActivityForResult(intent, REQUEST_CODE_DLC_FOLDER);
-            });
-        }
-        if (btnManageDlcs != null) {
-            btnManageDlcs.setOnClickListener(v -> showManageDlcsDialog());
-        }
-    }
-
-    private int dlcRequest;
-
-    private void updateDlcStatusDisplay() {
-        if (tvDlcStatus == null) return;
-        final int request = ++dlcRequest;
+    private void showManageDlcsDialog() {
         new Thread(() -> {
-            java.io.File storage = GameConfigManager.getStorageDir(getApplicationContext());
-            java.io.File userData = GameConfigManager.getUserDataDir(getApplicationContext());
-            java.util.List<DlcManager.InstalledDlc> list = DlcManager.listInstalledDlcs(storage, userData);
-            XexInspector.Result xex = XexInspector.inspectDirectory(GameConfigManager.getGameDir(getApplicationContext()));
-            final boolean isTu2 = xex != null && xex.useTu2Engine();
+            File storage = GameConfigManager.getStorageDir(getApplicationContext());
+            File userData = GameConfigManager.getUserDataDir(getApplicationContext());
+            List<DlcManager.InstalledDlc> list = DlcManager.listInstalledDlcs(storage, userData);
             runOnUiThread(() -> {
-                if (request != dlcRequest || isDestroyed() || isFinishing()) return;
+                if (isDestroyed() || isFinishing()) return;
                 if (list.isEmpty()) {
-                    tvDlcStatus.setText(R.string.dlc_status_none);
-                    tvDlcStatus.setTextColor(0xFF8B949E);
-                } else {
-                    StringBuilder names = new StringBuilder();
-                    int shown = Math.min(list.size(), 4);
-                    for (int i = 0; i < shown; i++) {
-                        if (i > 0) names.append(", ");
-                        names.append(list.get(i).displayName);
-                    }
-                    if (list.size() > shown) {
-                        names.append(" (+").append(list.size() - shown).append(")");
-                    }
-                    tvDlcStatus.setText(getString(R.string.dlc_status_installed, list.size(), names.toString()));
-                    tvDlcStatus.setTextColor(0xFF7EE787);
+                    Toast.makeText(this, R.string.dlc_status_none, Toast.LENGTH_SHORT).show();
+                    return;
                 }
-                if (tvDlcCompatNote != null) {
-                    tvDlcCompatNote.setText(isTu2 ? R.string.dlc_compat_tu2_ready : R.string.dlc_compat_tu2_note);
+                CharSequence[] items = new CharSequence[list.size()];
+                for (int i = 0; i < list.size(); i++) {
+                    DlcManager.InstalledDlc d = list.get(i);
+                    items[i] = d.displayName + " (" + DlcManager.formatSizeMb(d.sizeBytes) + ")";
                 }
-                if (btnManageDlcs != null) {
-                    btnManageDlcs.setEnabled(!list.isEmpty());
-                }
+                new AlertDialog.Builder(this)
+                        .setTitle(R.string.dlc_manage_dialog_title)
+                        .setItems(items, (dialog, which) -> {
+                            DlcManager.InstalledDlc target = list.get(which);
+                            new AlertDialog.Builder(this)
+                                    .setTitle(R.string.dlc_remove_confirm_title)
+                                    .setMessage(getString(R.string.dlc_remove_confirm_msg, target.displayName))
+                                    .setPositiveButton(R.string.dlc_remove_btn, (d2, w2) -> new Thread(() -> {
+                                        DlcManager.removeDlc(storage, userData, target.contentId);
+                                        GameConfigManager.saveTomlConfig(getApplicationContext());
+                                        runOnUiThread(() -> {
+                                            scanFilesMetadataAsync();
+                                            Toast.makeText(this,
+                                                    getString(R.string.dlc_removed_toast, target.displayName),
+                                                    Toast.LENGTH_SHORT).show();
+                                        });
+                                    }, "DlcRemoveOne").start())
+                                    .setNegativeButton(android.R.string.cancel, null)
+                                    .show();
+                        })
+                        .setNeutralButton(R.string.dlc_remove_all_btn, (dialog, which) -> new Thread(() -> {
+                            int count = DlcManager.removeAllDlcs(storage, userData);
+                            GameConfigManager.saveTomlConfig(getApplicationContext());
+                            runOnUiThread(() -> {
+                                scanFilesMetadataAsync();
+                                Toast.makeText(this,
+                                        getString(R.string.dlc_removed_all_toast, count),
+                                        Toast.LENGTH_SHORT).show();
+                            });
+                        }, "DlcRemoveAll").start())
+                        .setNegativeButton(android.R.string.ok, null)
+                        .show();
             });
-        }, "DlcStatusScan").start();
+        }, "DlcListDialog").start();
     }
 
     private void onDlcImportComplete(DlcManager.ImportResult res) {
         if (isDestroyed() || isFinishing()) return;
-        updateDlcStatusDisplay();
+        scanFilesMetadataAsync();
         if (res.totalSuccess() > 0) {
             StringBuilder names = new StringBuilder();
             int shown = Math.min(res.installedNames.size(), 3);
@@ -620,197 +949,102 @@ public class SettingsActivity extends AppCompatActivity {
         } else {
             String detail = res.errors.isEmpty() ? getString(R.string.dlc_none_found) : res.errors.get(0);
             if (res.errors.stream().anyMatch(s -> s.contains("Title Update package"))) {
-                new androidx.appcompat.app.AlertDialog.Builder(this)
-                    .setTitle(R.string.tu_package_title)
-                    .setMessage(R.string.tu_package_help)
-                    .setPositiveButton(android.R.string.ok, null).show();
+                new AlertDialog.Builder(this)
+                        .setTitle(R.string.tu_package_title)
+                        .setMessage(R.string.tu_package_help)
+                        .setPositiveButton(android.R.string.ok, null).show();
                 return;
             }
             Toast.makeText(this, getString(R.string.dlc_install_failed, detail), Toast.LENGTH_LONG).show();
         }
     }
 
-    private void showManageDlcsDialog() {
-        new Thread(() -> {
-            java.io.File storage = GameConfigManager.getStorageDir(getApplicationContext());
-            java.io.File userData = GameConfigManager.getUserDataDir(getApplicationContext());
-            java.util.List<DlcManager.InstalledDlc> list = DlcManager.listInstalledDlcs(storage, userData);
-            runOnUiThread(() -> {
-                if (isDestroyed() || isFinishing()) return;
-                if (list.isEmpty()) {
-                    Toast.makeText(this, R.string.dlc_status_none, Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                CharSequence[] items = new CharSequence[list.size()];
-                for (int i = 0; i < list.size(); i++) {
-                    DlcManager.InstalledDlc d = list.get(i);
-                    items[i] = d.displayName + " (" + DlcManager.formatSizeMb(d.sizeBytes) + ")";
-                }
-                new androidx.appcompat.app.AlertDialog.Builder(this)
-                        .setTitle(R.string.dlc_manage_dialog_title)
-                        .setItems(items, (dialog, which) -> {
-                            DlcManager.InstalledDlc target = list.get(which);
-                            new androidx.appcompat.app.AlertDialog.Builder(this)
-                                    .setTitle(R.string.dlc_remove_confirm_title)
-                                    .setMessage(getString(R.string.dlc_remove_confirm_msg, target.displayName))
-                                    .setPositiveButton(R.string.dlc_remove_btn, (d2, w2) -> {
-                                        new Thread(() -> {
-                                            DlcManager.removeDlc(storage, userData, target.contentId);
-                                            GameConfigManager.saveTomlConfig(getApplicationContext());
-                                            runOnUiThread(() -> {
-                                                updateDlcStatusDisplay();
-                                                Toast.makeText(this,
-                                                        getString(R.string.dlc_removed_toast, target.displayName),
-                                                        Toast.LENGTH_SHORT).show();
-                                            });
-                                        }, "DlcRemoveOne").start();
-                                    })
-                                    .setNegativeButton(android.R.string.cancel, null)
-                                    .show();
-                        })
-                        .setNeutralButton(R.string.dlc_remove_all_btn, (dialog, which) -> {
-                            new Thread(() -> {
-                                int count = DlcManager.removeAllDlcs(storage, userData);
-                                GameConfigManager.saveTomlConfig(getApplicationContext());
-                                runOnUiThread(() -> {
-                                    updateDlcStatusDisplay();
-                                    Toast.makeText(this,
-                                            getString(R.string.dlc_removed_all_toast, count),
-                                            Toast.LENGTH_SHORT).show();
-                                });
-                            }, "DlcRemoveAll").start();
-                        })
-                        .setNegativeButton(android.R.string.ok, null)
-                        .show();
-            });
-        }, "DlcListDialog").start();
-    }
-
-    private void setupVirtualControllerSection() {
-        if (switchVirtualController != null) {
-            boolean showVc = GameConfigManager.isShowVirtualController(this);
-            switchVirtualController.setChecked(showVc);
-            switchVirtualController.setOnCheckedChangeListener((bv, isChecked) -> {
-                GameConfigManager.setShowVirtualController(this, isChecked);
-            });
-        }
-
-        if (switchAutoHideHud != null) {
-            switchAutoHideHud.setChecked(GameConfigManager.isAutoHideHudEnabled(this));
-            switchAutoHideHud.setOnCheckedChangeListener((bv, isChecked) -> {
-                GameConfigManager.setAutoHideHudEnabled(this, isChecked);
-            });
-        }
-
-        if (spinnerControllerOpacity != null) {
-            int currentOp = GameConfigManager.getControllerOpacity(this);
-            int ctrlOpPos = (currentOp == 100) ? 1 : (currentOp == 50 ? 2 : (currentOp == 25 ? 3 : 0));
-            setupGuardedSpinner(spinnerControllerOpacity, R.array.controller_opacity_options, ctrlOpPos, position -> {
-                int op = (position == 1) ? 100 : (position == 2 ? 50 : (position == 3 ? 25 : 70));
-                GameConfigManager.setControllerOpacity(SettingsActivity.this, op);
-            });
-        }
-
-        if (switchTouchCameraSwipe != null) {
-            switchTouchCameraSwipe.setChecked(GameConfigManager.isTouchCameraSwipeEnabled(this));
-            switchTouchCameraSwipe.setOnCheckedChangeListener((bv, isChecked) -> {
-                GameConfigManager.setTouchCameraSwipeEnabled(this, isChecked);
-            });
-        }
-
-        if (seekbarCameraSensitivity != null) {
-            int sens = GameConfigManager.getCameraSensitivity(this);
-            seekbarCameraSensitivity.setProgress(Math.max(0, Math.min(250, sens - 50)));
-            if (tvCameraSensitivityLabel != null) {
-                tvCameraSensitivityLabel.setText(getString(R.string.label_camera_sensitivity, sens));
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_CODE_UPDATE_PATCH) {
+            if (resultCode == Activity.RESULT_OK && data != null && data.getData() != null) {
+                importUpdatePatch(data.getData());
             }
-            seekbarCameraSensitivity.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-                @Override
-                public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                    int val = progress + 50;
-                    if (tvCameraSensitivityLabel != null) {
-                        tvCameraSensitivityLabel.setText(getString(R.string.label_camera_sensitivity, val));
-                    }
-                    if (fromUser) {
-                        GameConfigManager.setCameraSensitivity(SettingsActivity.this, val);
-                    }
+            return;
+        }
+        if (requestCode == REQUEST_CODE_DRIVER_ZIP && resultCode == Activity.RESULT_OK
+                && data != null && data.getData() != null) {
+            Uri uri = data.getData();
+            Toast.makeText(this, R.string.extracting_driver_package, Toast.LENGTH_SHORT).show();
+            new Thread(() -> {
+                try {
+                    String driverName = GameConfigManager.extractDriverZip(this, uri);
+                    runOnUiThread(() -> {
+                        if (driverName != null) {
+                            DeviceAdvisor.markUserCustomized(this);
+                            refreshHeaderPill();
+                            rebuildActiveTab();
+                            Toast.makeText(this,
+                                    getString(R.string.driver_installed_success, driverName),
+                                    Toast.LENGTH_LONG).show();
+                        } else {
+                            Toast.makeText(this, R.string.no_vulkan_lib_found, Toast.LENGTH_LONG).show();
+                        }
+                    });
+                } catch (Exception e) {
+                    runOnUiThread(() -> Toast.makeText(this,
+                            getString(R.string.error_extracting_driver, e.getMessage()),
+                            Toast.LENGTH_LONG).show());
                 }
-                @Override public void onStartTrackingTouch(SeekBar seekBar) {}
-                @Override public void onStopTrackingTouch(SeekBar seekBar) {}
-            });
-        }
-
-        if (btnResetHudLayout != null) {
-            btnResetHudLayout.setOnClickListener(v -> {
-                GameConfigManager.resetAllHudTransforms(this);
-                Toast.makeText(this, R.string.hud_layout_reset_toast, Toast.LENGTH_SHORT).show();
-            });
-        }
-    }
-
-    private void setupGraphicsSection() {
-        // Resolution Scale Spinner
-        setupGuardedSpinner(spinnerResScale, R.array.resolution_scale_options,
-            GameConfigManager.getResolutionScaleIdx(this),
-            position -> GameConfigManager.setResolutionScaleIdx(SettingsActivity.this, position));
-
-        // Present Effect / Upscaler Spinner
-        setupGuardedSpinner(spinnerPresentEffect, R.array.present_effect_options,
-            GameConfigManager.getPresentEffectIdx(this),
-            position -> GameConfigManager.setPresentEffectIdx(SettingsActivity.this, position));
-
-        // Anisotropic Texture Filtering Spinner
-        setupGuardedSpinner(spinnerAnisotropic, R.array.anisotropic_options,
-            GameConfigManager.getAnisotropicIdx(this),
-            position -> GameConfigManager.setAnisotropicIdx(SettingsActivity.this, position));
-
-        // Vulkan Present Mode Spinner
-        setupGuardedSpinner(spinnerVulkanPresentMode, R.array.vulkan_present_mode_options,
-            GameConfigManager.getVulkanPresentModeIdx(this),
-            position -> GameConfigManager.setVulkanPresentModeIdx(SettingsActivity.this, position));
-
-        // Async Shader Compilation Switch
-        if (switchAsyncShaders != null) {
-            boolean asyncShaders = GameConfigManager.isAsyncShadersEnabled(this);
-            switchAsyncShaders.setChecked(asyncShaders);
-            switchAsyncShaders.setOnCheckedChangeListener((bv, isChecked) -> {
-                GameConfigManager.setAsyncShadersEnabled(this, isChecked);
-            });
-        }
-
-        // Pipeline Threads Spinner
-        setupGuardedSpinner(spinnerShaderThreads, R.array.shader_threads_options,
-            GameConfigManager.getPipelineThreadsIdx(this),
-            position -> GameConfigManager.setPipelineThreadsIdx(SettingsActivity.this, position));
-    }
-
-    private void setupCacheSection() {
-        if (btnClearShaderCache != null) {
-            btnClearShaderCache.setOnClickListener(v -> {
-                GameConfigManager.clearCache(this);
-                updateShaderCacheDisplay();
-                Toast.makeText(this, R.string.cache_cleared_toast, Toast.LENGTH_SHORT).show();
-            });
-        }
-
-        if (btnApplyQuickSettings != null) {
-            btnApplyQuickSettings.setOnClickListener(v -> saveAndExit(true));
-        }
-
-    }
-
-    private int cacheRequest;
-
-    private void updateShaderCacheDisplay() {
-        if (tvShaderCacheSize == null) return;
-        final int request = ++cacheRequest;
-        new Thread(() -> {
-            long bytes = GameConfigManager.getCacheSizeBytes(getApplicationContext());
-            runOnUiThread(() -> {
-                if (request == cacheRequest && !isDestroyed() && !isFinishing()) {
-                    tvShaderCacheSize.setText(getString(R.string.cache_size_format, bytes / (1024.0 * 1024)));
+            }, "ExtractDriverZip").start();
+        } else if (requestCode == REQUEST_CODE_DLC_FILE && resultCode == Activity.RESULT_OK && data != null) {
+            List<Uri> uris = new ArrayList<>();
+            if (data.getClipData() != null) {
+                int count = data.getClipData().getItemCount();
+                for (int i = 0; i < count; i++) {
+                    Uri u = data.getClipData().getItemAt(i).getUri();
+                    if (u != null) uris.add(u);
                 }
-            });
-        }, "ShaderCacheSize").start();
+            } else if (data.getData() != null) {
+                uris.add(data.getData());
+            }
+            if (!uris.isEmpty()) {
+                Toast.makeText(this, R.string.dlc_installing_toast, Toast.LENGTH_SHORT).show();
+                new Thread(() -> {
+                    DlcManager.ImportResult agg = new DlcManager.ImportResult();
+                    for (Uri u : uris) agg.merge(DlcManager.importFromUri(getApplicationContext(), u));
+                    if (agg.totalSuccess() > 0) GameConfigManager.saveTomlConfig(getApplicationContext());
+                    runOnUiThread(() -> onDlcImportComplete(agg));
+                }, "DlcFileImport").start();
+            }
+        } else if (requestCode == REQUEST_CODE_DLC_FOLDER && resultCode == Activity.RESULT_OK
+                && data != null && data.getData() != null) {
+            Uri treeUri = data.getData();
+            Toast.makeText(this, R.string.dlc_installing_toast, Toast.LENGTH_SHORT).show();
+            new Thread(() -> {
+                DlcManager.ImportResult res = DlcManager.importFromTreeUri(getApplicationContext(), treeUri);
+                if (res.totalSuccess() > 0) GameConfigManager.saveTomlConfig(getApplicationContext());
+                runOnUiThread(() -> onDlcImportComplete(res));
+            }, "DlcFolderImport").start();
+        }
+    }
+
+    private void saveAndExit(boolean showSavedToast) {
+        GameConfigManager.saveTomlConfig(this);
+        boolean nativeChanged = RendererSession.mode(this) != initialRendererMode;
+        boolean driverChanged =
+                (GameConfigManager.isTurnipEnabled(this) != mInitialUseTurnip)
+                || (GameConfigManager.isA6xxCompatEnabled(this) != mInitialA6xxCompat)
+                || !java.util.Objects.equals(GameConfigManager.getDriverName(this), mInitialDriverName);
+        if (nativeChanged || (driverChanged && MainActivity.isSessionActive())) {
+            Toast.makeText(this, R.string.restarting_clean_process, Toast.LENGTH_SHORT).show();
+            RestartActivity.restart(this);
+            return;
+        }
+        if (showSavedToast) {
+            Toast.makeText(this, R.string.settings_saved_toast, Toast.LENGTH_SHORT).show();
+        }
+        finish();
+    }
+
+    @Override
+    public void onBackPressed() {
+        saveAndExit(false);
     }
 }

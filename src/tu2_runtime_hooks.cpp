@@ -8,18 +8,23 @@
 
 #include "guest_memory.h"
 #include "dantes_iso_installer.h"
+#include "tu2_missing_thunks.h"
 
 #include <rex/hook.h>
 #include <rex/logging/macros.h>
 #include <rex/memory/utils.h>
 #include <rex/ppc/context.h>
 #include <rex/ppc/func.h>
+#include <rex/runtime.h>
+#include <rex/system/function_dispatcher.h>
 #include <rex/system/kernel_state.h>
 #include <rex/system/xmemory.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <thread>
@@ -285,49 +290,209 @@ REX_HOOK_RAW(sub_8282E980) {
   sub_8282D2E8(ctx, base);
 }
 
-// In the two TU2 startup traces the virtual call at 82412768 dereferenced
-// 00000D02. The compiled initializer 8295BDB8 installs this object's two
-// fields. Only replay it for that signature and a matching TU2 vtable.
-REX_EXTERN(sub_8295BDB8);
+// TU2 0xD70000 missing function handlers & safe live-PPC thunk recovery.
+// Replaces the broken r3 sub_8295BDB8 replay (which was actually the atexit
+// destructor installing the abstract ICoreAllocator _purecall vtable).
+REX_EXTERN(sub_8281CB98);
+
+namespace {
+
+inline bool DispatchTu2Registered(uint32_t addr, PPCContext& ctx, uint8_t* base) noexcept {
+  auto* rt = rex::Runtime::instance();
+  auto* disp = rt ? rt->function_dispatcher() : nullptr;
+  if (!disp) return false;
+  PPCFunc* fn = disp->GetFunction(addr);
+  if (!fn) return false;
+  ctx.ctr.u64 = addr;
+  fn(ctx, base);
+  return true;
+}
+
+void Tu2PhysicalAllocatorAlloc(PPCContext& ctx, uint8_t* base) {
+  dantes::tu2::ExecutePhysicalAllocatorAlloc(
+      ctx, base,
+      [](uint32_t addr, uint32_t sz) noexcept { return GuestRangeReadable(addr, sz); },
+      [](PPCContext& c, uint8_t* b) noexcept { sub_8281CB98(c, b); });
+}
+
+void Tu2NoopBlr(PPCContext& /*ctx*/, uint8_t* /*base*/) {}
+
+template <int16_t kSlotOffset>
+void Tu2OuterVtableForwardThunk(PPCContext& ctx, uint8_t* base) {
+  const uint32_t outer_ptr = ctx.r3.u32 - 8u;
+  if (!GuestRangeReadable(outer_ptr, 4u)) return;
+  const uint32_t outer = guest::Load32(base, outer_ptr);
+  if (!GuestRangeReadable(outer + 8u, 4u)) return;
+  const uint32_t inner = guest::Load32(base, outer + 8u);
+  if (!GuestRangeReadable(inner, 4u)) return;
+  const uint32_t vtable = guest::Load32(base, inner);
+  const uint32_t slot_addr =
+      static_cast<uint32_t>(vtable + static_cast<uint32_t>(static_cast<int32_t>(kSlotOffset)));
+  if (!GuestRangeReadable(slot_addr, 4u)) return;
+  const uint32_t dest = guest::Load32(base, slot_addr);
+  ctx.r3.u64 = inner;
+  ctx.r11.u64 = dest;
+  ctx.ctr.u64 = dest;
+  if (!DispatchTu2Registered(dest, ctx, base)) {
+    dantes::tu2::TryExecuteUnresolvedThunk(
+        dest, ctx, base,
+        [](uint32_t a, uint32_t s) noexcept { return GuestRangeReadable(a, s); },
+        DispatchTu2Registered,
+        [](PPCContext& c, uint8_t* b) noexcept { sub_8281CB98(c, b); });
+  }
+}
+
+void LogUnknownTu2Target(uint32_t target, uint32_t lr, const uint8_t* base) noexcept {
+  static std::mutex log_mu;
+  static std::array<uint32_t, 16> seen{};
+  static size_t seen_count = 0;
+  std::lock_guard<std::mutex> lock(log_mu);
+  for (size_t i = 0; i < seen_count; ++i) {
+    if (seen[i] == target) return;
+  }
+  if (seen_count >= seen.size()) return;
+  seen[seen_count++] = target;
+  uint32_t w0 = 0, w1 = 0, w2 = 0, w3 = 0;
+  if (base && GuestRangeReadable(target, 16u)) {
+    w0 = guest::Load32(base, target + 0u);
+    w1 = guest::Load32(base, target + 4u);
+    w2 = guest::Load32(base, target + 8u);
+    w3 = guest::Load32(base, target + 12u);
+  }
+  char buf[220];
+  std::snprintf(buf, sizeof(buf),
+                "TU2 unresolved #%zu: target=0x%08X lr=0x%08X ppc=%08X %08X %08X %08X",
+                seen_count, target, lr, w0, w1, w2, w3);
+  dantes::WriteBootDiagnosticLine(buf);
+}
+
+}  // namespace
+
+namespace dantes {
+
+void RegisterTu2MissingFunctions(rex::runtime::FunctionDispatcher* dispatcher,
+                                 uint8_t* base) noexcept {
+  if (!dispatcher || !base) return;
+  auto readable = [](uint32_t addr, uint32_t sz) noexcept {
+    return GuestRangeReadable(addr, sz);
+  };
+
+  int registered = 0;
+  if (!dispatcher->GetFunction(dantes::tu2::kTu2PhysicalAllocFn) &&
+      dantes::tu2::MatchesPhysicalAllocatorAlloc(base, dantes::tu2::kTu2PhysicalAllocFn,
+                                                 readable)) {
+    if (dispatcher->SetFunction(dantes::tu2::kTu2PhysicalAllocFn, &Tu2PhysicalAllocatorAlloc)) {
+      ++registered;
+      WriteBootDiagnosticLine(
+          "TU2 missing fn registered: 0x82531488 -> Tu2PhysicalAllocatorAlloc");
+    }
+  }
+
+  if (!dispatcher->GetFunction(dantes::tu2::kTu2PhysicalAllocBlr) &&
+      readable(dantes::tu2::kTu2PhysicalAllocBlr, 4u) &&
+      guest::Load32(base, dantes::tu2::kTu2PhysicalAllocBlr) == 0x4E800020u) {
+    if (dispatcher->SetFunction(dantes::tu2::kTu2PhysicalAllocBlr, &Tu2NoopBlr)) {
+      ++registered;
+    }
+  }
+
+  static constexpr PPCFunc* kForwardHandlers[4] = {
+      &Tu2OuterVtableForwardThunk<28>,
+      &Tu2OuterVtableForwardThunk<32>,
+      &Tu2OuterVtableForwardThunk<80>,
+      &Tu2OuterVtableForwardThunk<84>,
+  };
+  for (size_t i = 0; i < 4; ++i) {
+    const uint32_t addr = dantes::tu2::kTu2ForwardThunkAddrs[i];
+    int16_t d0 = 0, d1 = 0, d2 = 0;
+    if (!dispatcher->GetFunction(addr) &&
+        dantes::tu2::MatchesOuterVtableForwardThunk(base, addr, readable, d0, d1, d2) &&
+        d0 == -8 && d1 == 8 && d2 == dantes::tu2::kTu2ForwardThunkOffsets[i]) {
+      if (dispatcher->SetFunction(addr, kForwardHandlers[i])) {
+        ++registered;
+      }
+    }
+  }
+
+  uint32_t vtable = 0, slot0 = 0;
+  if (readable(dantes::tu2::kTu2PhysicalAllocSingleton, 4u)) {
+    vtable = guest::Load32(base, dantes::tu2::kTu2PhysicalAllocSingleton);
+    if (vtable && readable(vtable, 4u)) {
+      slot0 = guest::Load32(base, vtable);
+      if (slot0 && !dispatcher->GetFunction(slot0) &&
+          dantes::tu2::MatchesPhysicalAllocatorAlloc(base, slot0, readable)) {
+        if (dispatcher->SetFunction(slot0, &Tu2PhysicalAllocatorAlloc)) {
+          ++registered;
+        }
+      }
+    }
+  }
+
+  char buf[200];
+  std::snprintf(buf, sizeof(buf),
+                "TU2 missing fns: registered=%d preboot_obj_vt=0x%08X slot0=0x%08X",
+                registered, vtable, slot0);
+  WriteBootDiagnosticLine(buf);
+}
+
+bool TryExecuteTu2UnresolvedThunk(uint32_t target, PPCContext& ctx, uint8_t* base) noexcept {
+  auto readable = [](uint32_t addr, uint32_t sz) noexcept {
+    return GuestRangeReadable(addr, sz);
+  };
+  const auto kind = dantes::tu2::TryExecuteUnresolvedThunk(
+      target, ctx, base, readable, DispatchTu2Registered,
+      [](PPCContext& c, uint8_t* b) noexcept { sub_8281CB98(c, b); });
+  if (kind == dantes::tu2::ThunkMatchKind::kPhysicalAllocatorAlloc) {
+    if (auto* rt = rex::Runtime::instance(); rt && rt->function_dispatcher()) {
+      rt->function_dispatcher()->SetFunction(target, &Tu2PhysicalAllocatorAlloc);
+    }
+    return true;
+  }
+  if (kind != dantes::tu2::ThunkMatchKind::kNone) {
+    return true;
+  }
+  LogUnknownTu2Target(target, static_cast<uint32_t>(ctx.lr), base);
+  return false;
+}
+
+}  // namespace dantes
+
+// First-call diagnostic and defensive slot verification for TU2 allocator wrapper.
+// Never replays sub_8295BDB8 (which is an atexit destructor installing _purecall).
 REX_EXTERN(__imp__sub_82412530);
 REX_HOOK_RAW(sub_82412530) {
-  constexpr uint32_t object = 0x82B64998u;
-  constexpr uint32_t table = 0x821479A4u;
-  constexpr uint32_t bad = 0xD02u;
-  // Publish the two fields together to other callers. A valid allocator
-  // takes only an acquire load after initialization.
-  static std::atomic<bool> ready{false};
-  if (!ready.load(std::memory_order_acquire)) {
-    static std::mutex repair;
-    std::lock_guard lock(repair);
-    if (!GuestRangeReadable(object, 4)) {
-      ctx.r3.u64 = 0;
-      return;
+  static std::atomic<bool> verified{false};
+  if (!verified.load(std::memory_order_acquire)) {
+    static std::mutex check_mu;
+    std::lock_guard<std::mutex> lock(check_mu);
+    if (!verified.load(std::memory_order_relaxed)) {
+      auto readable = [](uint32_t addr, uint32_t sz) noexcept {
+        return GuestRangeReadable(addr, sz);
+      };
+      uint32_t vtable = 0, slot0 = 0;
+      bool slot_reg = false;
+      if (readable(dantes::tu2::kTu2PhysicalAllocSingleton, 4u)) {
+        vtable = guest::Load32(base, dantes::tu2::kTu2PhysicalAllocSingleton);
+        if (vtable && readable(vtable, 4u)) {
+          slot0 = guest::Load32(base, vtable);
+          auto* rt = rex::Runtime::instance();
+          auto* disp = rt ? rt->function_dispatcher() : nullptr;
+          if (disp && slot0) {
+            if (!disp->GetFunction(slot0) &&
+                dantes::tu2::MatchesPhysicalAllocatorAlloc(base, slot0, readable)) {
+              disp->SetFunction(slot0, &Tu2PhysicalAllocatorAlloc);
+            }
+            slot_reg = (disp->GetFunction(slot0) != nullptr);
+          }
+        }
+      }
+      char buf[180];
+      std::snprintf(buf, sizeof(buf),
+                    "TU2 alloc first call: vtable=0x%08X slot0=0x%08X registered=%d",
+                    vtable, slot0, slot_reg ? 1 : 0);
+      dantes::WriteBootDiagnosticLine(buf);
+      verified.store(true, std::memory_order_release);
     }
-    if (guest::Load32(base, object) == bad) {
-      if (!GuestRangeReadable(object, 8, true) || !GuestRangeReadable(table, 4) ||
-          !GuestRangeReadable(0x82169C38u, 4)) {
-        dantes::WriteBootDiagnosticLine("TU2 allocator: incompatible mapping");
-        ctx.r3.u64 = 0;
-        return;
-      }
-      const uint32_t target = guest::Load32(base, table);
-      if ((target & 3u) || target < 0x821B0000u || target >= 0x82970000u ||
-          !GuestRangeReadable(target, 4)) {
-        dantes::WriteBootDiagnosticLine("TU2 allocator: unexpected virtual method");
-        ctx.r3.u64 = 0;
-        return;
-      }
-      PPCContext init{};
-      sub_8295BDB8(init, base);
-      if (guest::Load32(base, object) != table ||
-          guest::Load32(base, object + 4) != 0x82169C38u) {
-        ctx.r3.u64 = 0;
-        return;
-      }
-      dantes::WriteBootDiagnosticLine("TU2 allocator: restored via 8295BDB8");
-    }
-    if (guest::Load32(base, object) == table) ready.store(true, std::memory_order_release);
   }
   __imp__sub_82412530(ctx, base);
 }

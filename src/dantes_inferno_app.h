@@ -31,7 +31,12 @@
 
 #if defined(DANTES_TU2_BUILD)
 #include <rex/memory/utils.h>
+#include <rex/system/function_dispatcher.h>
 #include "dantes_inferno_tu2_hooks.h"
+namespace dantes {
+void RegisterTu2MissingFunctions(rex::runtime::FunctionDispatcher* dispatcher,
+                                 uint8_t* base) noexcept;
+}
 #else
 #include "dantes_inferno_hooks.h"
 #endif
@@ -535,6 +540,7 @@ class DantesInfernoApp : public rex::ReXApp {
     }
     // Clear TU2 fiber-switch callback slot (prevents save/load fiber crash)
     *reinterpret_cast<uint32_t*>(membase + 0x82CE68E4u) = 0u;
+    dantes::RegisterTu2MissingFunctions(runtime()->function_dispatcher(), membase);
     dantes::WriteBootDiagnosticLine("OnPreLaunchModule(TU2): marker=0x3C8082CE OK");
 #else
     auto* ptr = reinterpret_cast<uint32_t*>(membase + 0x82B101E4);

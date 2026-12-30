@@ -14,6 +14,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
 // One local report for this app. No tombstones, user paths or uploads.
 // Distinguish a marked game process from a launcher or an older build.
 final class GameExitReport {
+    static final String VERSION_TAG = "DI31";
+    private static final String VALID_SUMMARY_REGEX =
+            "DI31 sid=[0-9a-f]{4,16} engine=(BASE|TU2) req=(auto|dante|xenos) eff=(dante|xenos) drv=(system|custom) edge=[0-9]+ profile=[0-9]+"
+            + "|DI(?:29|30|30r3|31) renderer=(dante|xenos) edge=[0-9]+ profile=[0-9]+";
     private static final AtomicBoolean checked = new AtomicBoolean();
 
     static void recover(Context context) {
@@ -28,16 +32,38 @@ final class GameExitReport {
         }, "GameExitHistory").start();
     }
 
-    static void mark(Context context, boolean nativeRenderer, int edge, int profile) {
+    static String formatSummary(String sessionId, String engineTag, String requestedMode,
+                                boolean effectiveNative, boolean customDriver, int edge, int profile) {
+        String sid = (sessionId != null && sessionId.matches("[0-9a-f]{4,16}")) ? sessionId : "00000000";
+        String eng = "TU2".equals(engineTag) ? "TU2" : "BASE";
+        String req = ("dante".equals(requestedMode) || "xenos".equals(requestedMode)) ? requestedMode : "auto";
+        String eff = effectiveNative ? "dante" : "xenos";
+        String drv = customDriver ? "custom" : "system";
+        return VERSION_TAG + " sid=" + sid + " engine=" + eng + " req=" + req
+                + " eff=" + eff + " drv=" + drv + " edge=" + Math.max(0, edge)
+                + " profile=" + Math.max(0, profile);
+    }
+
+    static boolean isKnownSummary(String session) {
+        return session != null && session.matches(VALID_SUMMARY_REGEX);
+    }
+
+    static void mark(Context context, String sessionId, String engineTag, String requestedMode,
+                     boolean effectiveNative, boolean customDriver, int edge, int profile) {
         if (Build.VERSION.SDK_INT < 30) return;
         try {
-            String summary = "DI30r3 renderer=" + (nativeRenderer ? "dante" : "xenos")
-                    + " edge=" + edge + " profile=" + profile;
+            String summary = formatSummary(sessionId, engineTag, requestedMode,
+                    effectiveNative, customDriver, edge, profile);
             context.getSystemService(ActivityManager.class).setProcessStateSummary(
                     summary.getBytes(StandardCharsets.US_ASCII));
         } catch (RuntimeException ignored) {
             Log.w("DantesExit", "Session marker unavailable");
         }
+    }
+
+    static void mark(Context context, boolean nativeRenderer, int edge, int profile) {
+        mark(context, "00000000", "BASE", nativeRenderer ? "dante" : "xenos",
+                nativeRenderer, false, edge, profile);
     }
 
     @android.annotation.TargetApi(30)
@@ -55,7 +81,7 @@ final class GameExitReport {
                     reason != ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE) continue;
             byte[] bytes = e.getProcessStateSummary();
             String session = bytes == null ? "" : new String(bytes, StandardCharsets.US_ASCII);
-            if (!session.matches("DI(?:29|30|30r3|31) renderer=(dante|xenos) edge=[0-9]+ profile=[0-9]+")) {
+            if (!isKnownSummary(session)) {
                 session = "unknown session (could predate update)";
             }
             String report = "Android process exit, UTC epoch ms=" + e.getTimestamp()
@@ -77,4 +103,3 @@ final class GameExitReport {
         }
     }
 }
-

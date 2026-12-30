@@ -65,6 +65,7 @@ class VulkanDevice {
   void SuspendSurface();
   bool ResumeSurface();
   bool IsSurfaceReady() const;
+  uint32_t PresentFailureCount() const;
 
   // Resizes the swap chain to the window; false while the window is minimized.
   bool UpdateWindowSize();
