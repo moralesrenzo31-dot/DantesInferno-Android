@@ -20,14 +20,15 @@ Start with system Vulkan and 720p. Try 540p on slower devices, or raise the reso
 
 [See device reports and test settings](../COMPATIBILITY.md)
 
-### 4. How do I enable the Native Vulkan Renderer or Turnip Safe Mode (`v1.0.29+`)?
-- **Native Vulkan Renderer (DiligentCore, Experimental):** open **Settings → Graphics → Native Renderer (DiligentCore Vulkan)**, save, and **restart the app**. This bypasses Xenos GPU emulation for smoother frame pacing (and includes CPU BC texture decoding for Mali GPUs). Xenos remains the default if disabled.
-- **Turnip / Adreno Safe Mode (`noubwc,nolrz`):** if you see a black screen on Adreno 6xx or Turnip v27, enable **Turnip / Adreno Safe Mode** in *Settings → Graphics* and restart.
+### 4. How do I choose the Graphics Mode (Native / Xenos) or Turnip Safe Mode (`v1.0.31`)?
+- **Graphics Mode (`Automatic / Native / Emulated (Xenos)`):** open **Options → Graphics → Graphics mode**, select **Native**, **Emulated (Xenos)**, or **Automatic**, and tap **Save & Back** (the app restarts automatically when changing modes). Native uses DiligentCore Vulkan directly (with CPU BC decoding on Mali GPUs).
+- **Turnip / Adreno Safe Mode (`noubwc,nolrz`):** if you see a black screen on Adreno 6xx or Turnip v27, enable **Turnip / Adreno Safe Mode** in **Options → Drivers** and tap **Save & Back**.
 
 ### 5. How do I load a custom Mesa Turnip driver?
-1. Get a compatible **AdrenoTools ZIP** for your Adreno GPU from a source you trust. Keep it zipped. If you saved it with [Driver Driver](https://github.com/chosen-man/driver-driver/blob/main/docs/start/en.md), look in the creator’s folder.
-2. Open **Settings → Graphics → Install Turnip Driver (.zip)...** and select the ZIP. A successful import turns on **Custom Turnip Driver**. Tap **Save & Apply Settings**.
-3. To switch back, tap **Restore System Driver (Qualcomm)** in **Graphics** and save. If the launcher detects a failed Turnip startup, it can also restore the system driver automatically.
+1. Check **My Device** in the launcher first (System Vulkan works out of the box on most GPUs; Turnip is optional on Adreno 6xx/725/730/732/740, not recommended on Adreno 750/8xx, and not supported on Mali).
+2. Get a compatible **AdrenoTools ZIP** for your Adreno GPU from a source you trust. Keep it zipped. If you saved it with [Driver Driver](https://github.com/chosen-man/driver-driver/blob/main/docs/start/en.md), look in the creator’s folder.
+3. Open **Options → Drivers → Install Custom Turnip Driver** and select the ZIP. A successful import enables **Custom Turnip Driver** automatically. Tap **Save & Back** (or **Restart** if a game session is running).
+4. To switch back, tap **Use System Vulkan Driver** in **Options → Drivers** and tap **Save & Back**. If the launcher detects a failed Turnip startup, it can also restore the system driver automatically.
 
 ### 6. How do the Touch HUD & Sliding Magic Button (`LB`) work?
 - **Hold `LB`** to open the in-game magic HUD (or combine manually with `RB` for Redemption).
@@ -55,14 +56,15 @@ Empieza a 720p con Vulkan del sistema. En equipos modestos prueba 540p. Sube a 1
 
 [Ver dispositivos, configuraciones y reportes](../COMPATIBILITY.md)
 
-### 4. ¿Cómo activo el Renderizador Nativo o el Modo Seguro Turnip (`v1.0.29+`)?
-- **Renderizador Nativo (DiligentCore Vulkan, Experimental):** entra a **Ajustes → Gráficos → Renderizador nativo (DiligentCore Vulkan)**, guarda y **reinicia la app**. Evita la emulación GPU Xenos para mejorar la estabilidad de fotogramas (e incluye decodificación BC por CPU para GPUs Mali). Xenos sigue siendo el modo por defecto si está desactivado.
-- **Modo Seguro Turnip / Adreno (`noubwc,nolrz`):** si sufres pantalla negra en Adreno 6xx o Turnip v27, activa **Modo Seguro Turnip / Adreno** en *Ajustes → Gráficos* y reinicia.
+### 4. ¿Cómo elijo el Renderizador (Nativo / Xenos) o el Modo Seguro Turnip (`v1.0.31`)?
+- **Modo gráfico (`Automático / Nativo / Emulado (Xenos)`):** entra a **Opciones → Gráficos → Cómo se dibuja el juego**, elige **Nativo**, **Emulado (Xenos)** o **Automático**, y pulsa **Guardar y Volver** (la app se reinicia automáticamente al cambiar de modo). El modo Nativo usa DiligentCore Vulkan directo e incluye decodificación BC por CPU para GPUs Mali.
+- **Modo Seguro Turnip / Adreno (`noubwc,nolrz`):** si sufres pantalla negra en Adreno 6xx o Turnip v27, activa **Modo Seguro Turnip / Adreno** en **Opciones → Drivers** y pulsa **Guardar y Volver**.
 
 ### 5. ¿Cómo instalo un driver Mesa Turnip?
-1. Descarga de una fuente de confianza un **ZIP de AdrenoTools** compatible con tu GPU Adreno. Si lo guardaste con [Driver Driver](https://github.com/chosen-man/driver-driver/blob/main/docs/start/es.md), búscalo en la carpeta del creador.
-2. Abre **Ajustes → Gráficos → Instalar Driver Turnip (.zip)...** y elige el ZIP sin descomprimirlo. Al instalarlo se activa **Driver Turnip Personalizado**. Pulsa **Guardar y Aplicar**.
-3. Para volver al driver del sistema, pulsa **Restaurar Driver del Sistema (Qualcomm)** en **Gráficos** y guarda los cambios. Si el lanzador detecta que Turnip falló al iniciar, también puede restaurar el driver del sistema automáticamente.
+1. Revisa primero **Mi Dispositivo** en el launcher (Vulkan del sistema funciona sin instalar nada en la mayoría de GPUs; Turnip es opcional en Adreno 6xx/725/730/732/740, no recomendado en Adreno 750/8xx y no aplica en Mali).
+2. Descarga de una fuente de confianza un **ZIP de AdrenoTools** compatible con tu GPU Adreno sin descomprimirlo. Si lo guardaste con [Driver Driver](https://github.com/chosen-man/driver-driver/blob/main/docs/start/es.md), búscalo en la carpeta del creador.
+3. Abre **Opciones → Drivers → Instalar driver Turnip personalizado** y selecciona el ZIP. Al importarlo correctamente se activa **Driver Turnip Personalizado** automáticamente. Pulsa **Guardar y Volver** (o **Reiniciar** si hay una sesión abierta).
+4. Para volver al driver del sistema, pulsa **Usar driver Vulkan del sistema** en **Opciones → Drivers** y pulsa **Guardar y Volver**. Si el launcher detecta que Turnip falló al iniciar, también puede restaurar el driver del sistema automáticamente.
 
 ### 6. ¿Cómo funciona el HUD táctil y el botón deslizante de habilidades (`LB`)?
 - **Mantén `LB`** para mostrar tus magias o combinar con `RB`.
@@ -72,4 +74,4 @@ Empieza a 720p con Vulkan del sistema. En equipos modestos prueba 540p. Sube a 1
 
 ### 7. ¿Cómo reporto mis FPS o un fallo?
 
-Consulta los [resultados por dispositivo](../COMPATIBILITY.md). Si tu caso ya existe, responde en el mismo hilo. Si es nuevo, [abre un reporte](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/new/choose) con la versión exacta, Base o TU2, controlador, renderizador y escena. Compara el primer intento con el segundo. Oculta los datos personales de los registros antes de compartirlos.
+Consulta los [resultados por dispositivo](../COMPATIBILITY.md). Si tu caso ya existe, responde en el mismo hilo. Si es nuevo, [abre un reporte](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/new/choose) con la versión exacta, Base o TU2, controlador, renderizador y escena. Compara el primer intento con el segundo. Desde **Actualizaciones y Soporte → Exportar diagnóstico limpio (.txt)** puedes generar un registro ya saneado sin rutas privadas para adjuntarlo al reporte.
