@@ -113,6 +113,24 @@ extern const GlyphIconFile kGlyphIconFiles[] = { {nullptr, nullptr, 0} };
 extern const size_t kGlyphIconFileCount = 0;
 }
 ")
+        # Android #18: fixed renderer shaders are identical across devices.
+        # Build once for Base + TU2 instead of running glslang on the phone.
+        find_package(Python3 REQUIRED COMPONENTS Interpreter)
+        file(GLOB DANTE_SHADER_TOOLS "${CMAKE_ANDROID_NDK}/shader-tools/*")
+        find_program(DANTE_GLSLC glslc HINTS ${DANTE_SHADER_TOOLS}
+                     NO_CMAKE_FIND_ROOT_PATH REQUIRED)
+        set(DANTE_FIXED_SHADERS "${CMAKE_CURRENT_BINARY_DIR}/fixed/android_fixed_shaders.inc")
+        add_custom_command(OUTPUT "${DANTE_FIXED_SHADERS}"
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tools/android_fixed_shaders.py"
+                    "${DANTE_GLSLC}" "${DANTE_FIXED_SHADERS}"
+            DEPENDS tools/android_fixed_shaders.py "${DANTE_GLSLC}"
+                    src/renderer/vulkan_device.cpp src/renderer/ui_overlay.cpp
+                    src/renderer/renderer.cpp src/renderer/smaa_pass.cpp src/renderer/smaa_hlsl_embed.inc
+            VERBATIM)
+        set_property(SOURCE src/renderer/vulkan_device.cpp APPEND PROPERTY
+                     INCLUDE_DIRECTORIES "${CMAKE_CURRENT_BINARY_DIR}/fixed")
+        set_property(SOURCE src/renderer/vulkan_device.cpp APPEND PROPERTY
+                     OBJECT_DEPENDS "${DANTE_FIXED_SHADERS}")
         set(DANTE_RENDERER_SOURCES
             src/renderer/renderer.cpp
             src/renderer/draw_renderer.cpp

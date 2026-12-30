@@ -42,7 +42,7 @@ final class DiagnosticExporter {
     static String buildSanitizedReport(Context context) {
         StringBuilder sb = new StringBuilder(4096);
         String versionName = "1.0.31";
-        long versionCode = 33L;
+        long versionCode = 35L;
         try {
             PackageInfo pi = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
             if (pi != null) {
@@ -66,12 +66,12 @@ final class DiagnosticExporter {
                 .append(" (API ").append(Build.VERSION.SDK_INT).append(")")
                 .append(" | Vulkan 1.1: ").append(rec.hasVulkan11).append("\n");
         sb.append("Edition: ").append(XexInspector.LIB_TU2.equals(engineLib) ? "TU2" : "BASE 1.0").append("\n");
-        sb.append("Renderer requested: ").append(RendererSession.modeCode(plan.requestedMode))
+        sb.append("Next launch / renderer requested: ").append(RendererSession.modeCode(plan.requestedMode))
                 .append(" | planned: ").append(RendererSession.modeCode(plan.plannedRenderer))
                 .append(" | last_presented: ").append(RendererSession.last(context))
                 .append(" | safe_rescue: ").append(plan.safe)
                 .append(" | learned_fallback: ").append(plan.learnedFallback).append("\n");
-        sb.append("Driver: ").append(plan.usingCustomDriver ? ("custom (" + sanitizeLine(GameConfigManager.getDriverName(context)) + ")") : "system")
+        sb.append("Next launch / driver: ").append(plan.usingCustomDriver ? ("custom (" + sanitizeLine(GameConfigManager.getDriverName(context)) + ")") : "system")
                 .append(" | a6xx_compat=").append(GameConfigManager.isA6xxCompatEnabled(context))
                 .append(" | turbo=").append(GameConfigManager.isTurboEnabled(context)).append("\n");
         sb.append("Display: edge=").append(edge).append("p | fps_cap=").append(fps)
@@ -81,8 +81,10 @@ final class DiagnosticExporter {
         File storageDir = GameConfigManager.getStorageDir(context);
         if (storageDir != null) {
             File logsDir = new File(storageDir, "logs");
-            appendSanitizedTail(sb, "last_boot.log", new File(logsDir, "last_boot.log"));
-            appendSanitizedTail(sb, "last_abnormal_exit.log", new File(logsDir, "last_abnormal_exit.log"));
+            String boot = appendSanitizedTail(sb, "last_boot.log", new File(logsDir, "last_boot.log"));
+            String exit = appendSanitizedTail(sb, "last_abnormal_exit.log", new File(logsDir, "last_abnormal_exit.log"));
+            if (!boot.isEmpty() && !exit.isEmpty())
+                sb.append("Abnormal exit matches last boot: ").append(boot.equals(exit)).append('\n');
         }
         return sb.toString();
     }
@@ -94,26 +96,39 @@ final class DiagnosticExporter {
         out.flush();
     }
 
-    private static void appendSanitizedTail(StringBuilder sb, String title, File file) {
+    static String appendSanitizedTail(StringBuilder sb, String title, File file) {
         sb.append("\n--- ").append(title).append(" ---\n");
         if (file == null || !file.isFile() || file.length() == 0) {
             sb.append("(not present)\n");
-            return;
+            return "";
         }
+        String sid = "", driver = "unknown";
+        boolean boot = "last_boot.log".equals(title);
+        Pattern session = Pattern.compile("(?:^| )sid=([a-fA-F0-9]{8})(?: |$)");
         Deque<String> tail = new ArrayDeque<>(MAX_LOG_LINES + 1);
         try (BufferedReader br = new BufferedReader(
                 new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8))) {
             String line;
             while ((line = br.readLine()) != null) {
+                if (line.startsWith("Boot start:") || line.startsWith("DI31 ")) {
+                    java.util.regex.Matcher match = session.matcher(line);
+                    sid = match.find() ? match.group(1) : "";
+                    driver = "unknown";
+                } else if (boot && line.startsWith("Frame check ")) {
+                    if (line.contains(" custom=1 ")) driver = "custom";
+                    if (line.contains(" custom=0 ")) driver = "system";
+                }
                 if (tail.size() >= MAX_LOG_LINES) tail.removeFirst();
                 tail.addLast(sanitizeLine(line));
             }
         } catch (IOException e) {
             sb.append("(unreadable: ").append(e.getClass().getSimpleName()).append(")\n");
-            return;
+            return "";
         }
+        if (boot) sb.append("Last boot / driver in use: ").append(driver).append('\n');
         for (String l : tail) {
             sb.append(l).append('\n');
         }
+        return sid;
     }
 }

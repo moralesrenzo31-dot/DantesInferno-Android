@@ -48,21 +48,21 @@
     <string name="storage_access_message_iso">Dante\'s Inferno needs file access to read the ISO file and extract game content.</string>
 
     <string name="driver_desc_turnip_active">Turnip AdrenoTools (%1$s)%2$s [ACTIVE]</string>
-    <string name="driver_desc_turnip_missing">Turnip enabled (No driver .zip installed)</string>
+    <string name="driver_desc_turnip_missing">No compatible driver installed</string>
     <string name="driver_desc_system">Qualcomm OEM (System Vulkan Driver)</string>
     <string name="driver_warn_a7xx_on_a6xx">\u0020⚠️ WARNING: A7xx driver on A6xx GPU!</string>
 
     <!-- SettingsActivity -->
     <string name="restarting_clean_process">Restarting app in a clean process...</string>
-    <string name="driver_turnip_enabled">Turnip driver enabled!</string>
+    <string name="driver_turnip_enabled">Custom driver selected</string>
     <string name="driver_system_enabled">Qualcomm system driver enabled (Stable)!</string>
     <string name="a6xx_compat_enabled">Turnip / Adreno Safe Mode ENABLED!</string>
     <string name="a6xx_compat_disabled">Turnip / Adreno Safe Mode disabled.</string>
     <string name="system_driver_restored">System driver (Qualcomm OEM) restored.</string>
-    <string name="select_driver_zip_toast">Select the Turnip driver ZIP file (AdrenoTools)</string>
+    <string name="select_driver_zip_toast">Choose a trusted Android ARM64 driver ZIP (AdrenoTools).</string>
     <string name="extracting_driver_package">Extracting Turnip driver package...</string>
-    <string name="driver_installed_success">Turnip driver \'%1$s\' installed successfully!</string>
-    <string name="no_vulkan_lib_found">No Vulkan .so library found inside the ZIP file.</string>
+    <string name="driver_installed_success">Installed %1$s</string>
+    <string name="no_vulkan_lib_found">This ZIP does not contain a compatible Vulkan driver for your GPU and Android version.</string>
     <string name="error_extracting_driver">Error extracting driver: %1$s</string>
     <string name="cache_cleared_toast">Shader cache cleared!</string>
     <string name="settings_saved_toast">Settings saved. Restart the game to apply all changes.</string>
@@ -155,8 +155,8 @@
     <string name="back_btn_label">BACK</string>
     <string name="settings_screen_title">DANTE\'S INFERNO SETTINGS</string>
     <string name="section_gpu_driver">GPU GRAPHICS DRIVER (ADRENOTOOLS)</string>
-    <string name="label_custom_turnip_driver">Custom Turnip Driver</string>
-    <string name="desc_custom_turnip_driver">Uses Mesa Turnip driver. Disable to use the default Qualcomm driver.</string>
+    <string name="label_custom_turnip_driver">Custom Vulkan driver</string>
+    <string name="desc_custom_turnip_driver">Turnip for Adreno. PanVK for Mali and RADV for Xclipse are experimental. Turn off for System Vulkan.</string>
     <string name="label_turbo_mode">Turbo Mode (GPU Boost)</string>
     <string name="desc_turbo_mode">Requests maximum clock frequencies for the Adreno GPU.</string>
     <string name="label_a6xx_compat">Turnip / Adreno Safe Mode (noubwc, nolrz)</string>
@@ -223,6 +223,7 @@
     <string-array name="aspect_ratio_options">
         <item>Fullscreen (Ultrawide Hor+)</item>
         <item>Original 16:9</item>
+        <item>4:3 · Ver+ (beta)</item>
     </string-array>
 
     <string name="section_perf_profile">PERFORMANCE &amp; LANGUAGE</string>
@@ -245,7 +246,7 @@
     <string name="label_game_language">In-Game Language:</string>
     <string name="desc_game_language">Sets the Xbox 360 language inside the game. PT-BR translation patches (such as Tokyo Games / XEX Brasil RGH) replace the EN or ES slot and are auto-detected (Base 1.0 &amp; TU2 supported).</string>
     <string name="label_aspect_ratio">Aspect Ratio:</string>
-    <string name="desc_aspect_ratio">Fullscreen uses Hor+ patches without stretching; 16:9 keeps the original framing.</string>
+    <string name="desc_aspect_ratio">Ver+ shows more above and below on 4:3 screens in Native mode. Xenos keeps 16:9.</string>
     <string name="label_touch_camera_swipe">Swipe to Move Camera</string>
     <string name="desc_touch_camera_swipe">Rotate the camera by swiping on the right side of the screen.</string>
     <string name="label_auto_hide_hud">Auto-Hide Controls (Videos &amp; Idle)</string>

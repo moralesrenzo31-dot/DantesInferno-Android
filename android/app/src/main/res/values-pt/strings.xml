@@ -48,21 +48,21 @@
     <string name="storage_access_message_iso">O Dante\'s Inferno precisa de acesso aos arquivos para ler o arquivo ISO e extrair o conteúdo do jogo.</string>
 
     <string name="driver_desc_turnip_active">Turnip AdrenoTools (%1$s)%2$s [ATIVO]</string>
-    <string name="driver_desc_turnip_missing">Turnip ativado (Nenhum driver .zip instalado)</string>
+    <string name="driver_desc_turnip_missing">Nenhum driver compatível instalado</string>
     <string name="driver_desc_system">Qualcomm OEM (Driver do Sistema Vulkan)</string>
     <string name="driver_warn_a7xx_on_a6xx">\u0020⚠️ ALERTA: Driver A7xx em GPU A6xx!</string>
 
     <!-- SettingsActivity -->
     <string name="restarting_clean_process">Reiniciando jogo em processo limpo...</string>
-    <string name="driver_turnip_enabled">Driver Turnip ativado!</string>
+    <string name="driver_turnip_enabled">Driver personalizado selecionado</string>
     <string name="driver_system_enabled">Driver do Sistema Qualcomm ativado (Estável)!</string>
     <string name="a6xx_compat_enabled">Modo Seguro Turnip / Adreno ATIVADO!</string>
     <string name="a6xx_compat_disabled">Modo Seguro Turnip / Adreno desativado.</string>
     <string name="system_driver_restored">Driver do Sistema (Qualcomm OEM) restaurado.</string>
-    <string name="select_driver_zip_toast">Selecione o arquivo ZIP do driver Turnip (AdrenoTools)</string>
+    <string name="select_driver_zip_toast">Selecione um ZIP confiável para Android ARM64 (AdrenoTools).</string>
     <string name="extracting_driver_package">Extraindo pacote de driver Turnip...</string>
-    <string name="driver_installed_success">Driver Turnip \'%1$s\' instalado com sucesso!</string>
-    <string name="no_vulkan_lib_found">Nenhuma biblioteca Vulkan .so encontrada no arquivo ZIP.</string>
+    <string name="driver_installed_success">Instalado %1$s</string>
+    <string name="no_vulkan_lib_found">O ZIP não contém um driver Vulkan compatível com sua GPU e versão do Android.</string>
     <string name="error_extracting_driver">Erro ao extrair driver: %1$s</string>
     <string name="cache_cleared_toast">Cache de shaders limpo!</string>
     <string name="settings_saved_toast">Ajustes salvos. Reinicie o jogo para aplicar todas as alterações.</string>
@@ -155,8 +155,8 @@
     <string name="back_btn_label">VOLTAR</string>
     <string name="settings_screen_title">CONFIGURAÇÕES DO DANTE\'S INFERNO</string>
     <string name="section_gpu_driver">DRIVER GRÁFICO GPU (ADRENOTOOLS)</string>
-    <string name="label_custom_turnip_driver">Driver Turnip Customizado</string>
-    <string name="desc_custom_turnip_driver">Usa driver Mesa Turnip. Desative para usar o driver Qualcomm padrão.</string>
+    <string name="label_custom_turnip_driver">Driver Vulkan personalizado</string>
+    <string name="desc_custom_turnip_driver">Turnip para Adreno. PanVK para Mali e RADV para Xclipse são experimentais. Desative para usar o Vulkan do sistema.</string>
     <string name="label_turbo_mode">Modo Turbo (GPU Boost)</string>
     <string name="desc_turbo_mode">Solicita frequências máximas de clock para a GPU Adreno.</string>
     <string name="label_a6xx_compat">Modo Seguro Turnip / Adreno (noubwc, nolrz)</string>
@@ -223,6 +223,7 @@
     <string-array name="aspect_ratio_options">
         <item>Tela Cheia (Ultrawide Hor+)</item>
         <item>Original 16:9</item>
+        <item>4:3 · Ver+ (beta)</item>
     </string-array>
 
     <string name="section_perf_profile">DESEMPENHO E IDIOMA</string>
@@ -245,7 +246,7 @@
     <string name="label_game_language">Idioma do Jogo:</string>
     <string name="desc_game_language">Define o idioma Xbox 360 dentro do jogo. Traduções PT-BR (como Tokyo Games / XEX Brasil RGH) usam o slot EN ou ES e o motor detecta automaticamente ROMs Base 1.0 e TU2.</string>
     <string name="label_aspect_ratio">Proporção de Tela:</string>
-    <string name="desc_aspect_ratio">Tela Cheia usa patches Hor+ sem esticar; 16:9 mantém o formato original.</string>
+    <string name="desc_aspect_ratio">Ver+ mostra mais acima e abaixo em telas 4:3 no modo Nativo. Xenos mantém 16:9.</string>
     <string name="label_touch_camera_swipe">Deslizar para Mover Câmera</string>
     <string name="desc_touch_camera_swipe">Permite girar a câmera deslizando na área direita da tela.</string>
     <string name="label_auto_hide_hud">Ocultar Controles Automaticamente (Vídeos e Inatividade)</string>

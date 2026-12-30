@@ -235,7 +235,7 @@ public class MainActivity extends SDLActivity {
     public static native void setConfigDirEnv(String path);
     public static native void setInternalFilesDirEnv(String path);
     public static native void nativeOnIsoPicked(String path);
-    public static native void nativeSetDriverConfig(String driverDir, String driverName, String hookLibDir, boolean useTurnip, boolean enableTurbo, boolean disableDebug, boolean a6xxCompat);
+    public static native void nativeSetDriverConfig(String driverDir, String driverName, String hookLibDir, boolean useTurnip, boolean enableTurbo, boolean disableDebug, boolean a6xxCompat, boolean nonAdreno);
     public static native void nativeSetGpuTurbo(boolean enable);
     public static native void nativeSetNativeRenderer(boolean enabled);
     public static native void nativeSetLowEndEffects(boolean enabled);
@@ -562,6 +562,8 @@ public class MainActivity extends SDLActivity {
         boolean disableDebug = GameConfigManager.isDisableDebug(this);
         boolean a6xxCompat = GameConfigManager.isA6xxCompatEnabled(this);
         boolean custom = useTurnip && hasCustomDriver;
+        boolean nonAdreno = custom && (BootPolicy.panfrost(driverName) || BootPolicy.radv(driverName));
+        if (nonAdreno) a6xxCompat = false;
         if (!BootPolicy.allowAdrenoTurbo(custom, driverName, GameConfigManager.isMediaTek())) {
             turbo = false;
         }
@@ -588,7 +590,7 @@ public class MainActivity extends SDLActivity {
             Log.w(TAG, "Could not extend boot diagnostics");
         }
 
-        if (custom) {
+        if (custom && !nonAdreno) {
             try {
                 // Keep GMEM tiling active for FBO attachment resolves; never force sysmem.
                 // Default Turnip uses TU_DEBUG=nolrz to avoid Adreno 725/7xx Turnip v27 LRZ
@@ -613,19 +615,19 @@ public class MainActivity extends SDLActivity {
         }
 
         if (custom) {
-            Log.i(TAG, "Configuring AdrenoTools Turnip driver: dir=" + customDriverDir.getAbsolutePath() + ", name=" + driverName + ", turbo=" + turbo + ", a6xxCompat=" + a6xxCompat);
+            Log.i(TAG, "Configuring custom Vulkan driver: " + driverName + ", turbo=" + turbo + ", a6xxCompat=" + a6xxCompat);
             mTurnipActive = true;
             mTurboConfigured = turbo;
             mLastAppliedTurbo = turbo;
             GameConfigManager.markTurnipLaunchInProgress(this, !hasPendingIso);
-            nativeSetDriverConfig(customDriverDir.getAbsolutePath(), driverName, hookLibDir, true, turbo, disableDebug, a6xxCompat);
+            nativeSetDriverConfig(customDriverDir.getAbsolutePath(), driverName, hookLibDir, true, turbo, disableDebug, a6xxCompat, nonAdreno);
         } else {
             Log.i(TAG, "Configuring System Vulkan driver (a6xxCompat=" + a6xxCompat + ", safeRetry=" + retry + ")");
             mTurnipActive = false;
             mTurboConfigured = false;
             mLastAppliedTurbo = false;
             GameConfigManager.markTurnipLaunchInProgress(this, false);
-            nativeSetDriverConfig("", "", hookLibDir, false, false, disableDebug, a6xxCompat || retry);
+            nativeSetDriverConfig("", "", hookLibDir, false, false, disableDebug, a6xxCompat || retry, false);
         }
 
         // Apply graphics, upscaler, and Vulkan settings
@@ -665,15 +667,7 @@ public class MainActivity extends SDLActivity {
                 RendererSession.modeCode(rendererSession.requestedMode),
                 useNativeRenderer, custom, mSessionEdge, perfProfile);
         int userLanguage = GameConfigManager.resolveXboxLanguageId(this);
-        double ultrawideAspect = 0.0;
-        if (GameConfigManager.getAspectRatioIdx(this) == 0) {
-            android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
-            getWindowManager().getDefaultDisplay().getRealMetrics(dm);
-            double w = Math.max(dm.widthPixels, dm.heightPixels);
-            double h = Math.max(1.0, Math.min(dm.widthPixels, dm.heightPixels));
-            double physicalAspect = w / h;
-            ultrawideAspect = (physicalAspect > 1.79) ? physicalAspect : 2.15;
-        }
+        double ultrawideAspect = selectedDisplayAspect(useNativeRenderer);
         boolean fifoRelaxed = (presentMode == 0);
         int initialThermalStatus = currentThermalStatus();
         mThermalStatus = initialThermalStatus;
@@ -1078,20 +1072,20 @@ public class MainActivity extends SDLActivity {
         }
     }
 
+    private double selectedDisplayAspect(boolean nativeMode) {
+        int mode = GameConfigManager.getAspectRatioIdx(this);
+        if (mode == 1) return 0;
+        android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
+        getWindowManager().getDefaultDisplay().getRealMetrics(dm);
+        return BootPolicy.displayAspect(mode, dm.widthPixels, dm.heightPixels, nativeMode);
+    }
+
     private void applyLiveSettingsFromPrefs() {
         try {
             GameConfigManager.saveTomlConfig(this);
             String effect = GameConfigManager.getPresentEffectString(this);
             int aniso = GameConfigManager.getAnisotropicValue(this);
-            double ultrawideAspect = 0.0;
-            if (GameConfigManager.getAspectRatioIdx(this) == 0) {
-                android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
-                getWindowManager().getDefaultDisplay().getRealMetrics(dm);
-                double w = Math.max(dm.widthPixels, dm.heightPixels);
-                double h = Math.max(1.0, Math.min(dm.widthPixels, dm.heightPixels));
-                double physicalAspect = w / h;
-                ultrawideAspect = (physicalAspect > 1.79) ? physicalAspect : 2.15;
-            }
+            double ultrawideAspect = selectedDisplayAspect(rendererSession != null && rendererSession.nativeMode);
             nativeApplyLiveSettings(effect, aniso, ultrawideAspect);
             nativeSetLowEndEffects(GameConfigManager.isLowEndEffectsEnabled(this));
         } catch (Throwable t) {

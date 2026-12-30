@@ -294,6 +294,8 @@ REX_HOOK_RAW(sub_8282E980) {
 // Replaces the broken r3 sub_8295BDB8 replay (which was actually the atexit
 // destructor installing the abstract ICoreAllocator _purecall vtable).
 REX_EXTERN(sub_8281CB98);
+REX_EXTERN(sub_826B89A0);
+REX_EXTERN(sub_828773D0);
 
 namespace {
 
@@ -378,6 +380,12 @@ void RegisterTu2MissingFunctions(rex::runtime::FunctionDispatcher* dispatcher,
   };
 
   int registered = 0;
+  if (!dispatcher->GetFunction(tu2::kTu2SubobjectFn) &&
+      tu2::MatchesSubobjectGetter(base, readable) &&
+      dispatcher->SetFunction(tu2::kTu2SubobjectFn, &tu2::GetTu2Subobject)) {
+    ++registered;
+    WriteBootDiagnosticLine("TU2 missing fn registered: 0x8270A800 -> member +136");
+  }
   if (!dispatcher->GetFunction(dantes::tu2::kTu2PhysicalAllocFn) &&
       dantes::tu2::MatchesPhysicalAllocatorAlloc(base, dantes::tu2::kTu2PhysicalAllocFn,
                                                  readable)) {
@@ -436,6 +444,12 @@ void RegisterTu2MissingFunctions(rex::runtime::FunctionDispatcher* dispatcher,
 }
 
 bool TryExecuteTu2UnresolvedThunk(uint32_t target, PPCContext& ctx, uint8_t* base) noexcept {
+  if (tu2::TryStartupInitializer(target, ctx, base, GuestRangeReadable,
+                                  sub_826B89A0, sub_828773D0)) {
+    if (target == 0x82948C10u)
+      WriteBootDiagnosticLine("TU2 startup: reached final descriptor initializer");
+    return true;
+  }
   auto readable = [](uint32_t addr, uint32_t sz) noexcept {
     return GuestRangeReadable(addr, sz);
   };

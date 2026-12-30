@@ -471,6 +471,9 @@ public class SettingsActivity extends AppCompatActivity {
                     rebuildActiveTab();
                 });
 
+        BootPolicy.Gpu family = GameConfigManager.driverFamily(RendererSession.hardware(this).gpu);
+        if (family == BootPolicy.Gpu.MALI || family == BootPolicy.Gpu.XCLIPSE || family == BootPolicy.Gpu.OTHER)
+            return;
         addToggleRow(
                 getString(R.string.label_a6xx_compat),
                 GameConfigManager.isA6xxCompatEnabled(this),

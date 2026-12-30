@@ -48,21 +48,21 @@
     <string name="storage_access_message_iso">Dante\'s Inferno нужен доступ к файлам для чтения ISO и извлечения содержимого игры.</string>
 
     <string name="driver_desc_turnip_active">Turnip AdrenoTools (%1$s)%2$s [АКТИВЕН]</string>
-    <string name="driver_desc_turnip_missing">Turnip включён (ZIP-архив драйвера не установлен)</string>
+    <string name="driver_desc_turnip_missing">Совместимый драйвер не установлен</string>
     <string name="driver_desc_system">Qualcomm OEM (системный драйвер Vulkan)</string>
     <string name="driver_warn_a7xx_on_a6xx">\u0020⚠️ ВНИМАНИЕ: драйвер A7xx на GPU A6xx!</string>
 
     <!-- SettingsActivity -->
     <string name="restarting_clean_process">Перезапуск игры в чистом процессе...</string>
-    <string name="driver_turnip_enabled">Драйвер Turnip включён!</string>
+    <string name="driver_turnip_enabled">Выбран сторонний драйвер</string>
     <string name="driver_system_enabled">Включён системный драйвер Qualcomm (стабильный)!</string>
     <string name="a6xx_compat_enabled">Безопасный режим Turnip / Adreno ВКЛЮЧЁН!</string>
     <string name="a6xx_compat_disabled">Безопасный режим Turnip / Adreno отключён.</string>
     <string name="system_driver_restored">Восстановлен системный драйвер (Qualcomm OEM).</string>
-    <string name="select_driver_zip_toast">Выберите ZIP-файл драйвера Turnip (AdrenoTools)</string>
+    <string name="select_driver_zip_toast">Выберите проверенный ZIP для Android ARM64 (AdrenoTools).</string>
     <string name="extracting_driver_package">Извлечение пакета драйвера Turnip...</string>
-    <string name="driver_installed_success">Драйвер Turnip \'%1$s\' успешно установлен!</string>
-    <string name="no_vulkan_lib_found">В ZIP-архиве не найдена библиотека Vulkan .so.</string>
+    <string name="driver_installed_success">Установлен %1$s</string>
+    <string name="no_vulkan_lib_found">В архиве нет совместимого драйвера Vulkan для вашей видеокарты и версии Android.</string>
     <string name="error_extracting_driver">Ошибка при извлечении драйвера: %1$s</string>
     <string name="cache_cleared_toast">Кэш шейдеров очищен!</string>
     <string name="settings_saved_toast">Сохранено. Перезапустите игру для применения всех настроек.</string>
@@ -155,8 +155,8 @@
     <string name="back_btn_label">НАЗАД</string>
     <string name="settings_screen_title">НАСТРОЙКИ DANTE\'S INFERNO</string>
     <string name="section_gpu_driver">ГРАФИЧЕСКИЙ ДРАЙВЕР GPU (ADRENOTOOLS)</string>
-    <string name="label_custom_turnip_driver">Пользовательский драйвер Turnip</string>
-    <string name="desc_custom_turnip_driver">Использует драйвер Mesa Turnip. Отключите, чтобы использовать стандартный драйвер Qualcomm.</string>
+    <string name="label_custom_turnip_driver">Сторонний драйвер Vulkan</string>
+    <string name="desc_custom_turnip_driver">Turnip для Adreno. PanVK для Mali и RADV для Xclipse работают в тестовом режиме. Отключите для системного Vulkan.</string>
     <string name="label_turbo_mode">Турбо-режим (разгон GPU)</string>
     <string name="desc_turbo_mode">Запрашивает максимальные частоты для GPU Adreno.</string>
     <string name="label_a6xx_compat">Безопасный режим Turnip / Adreno (noubwc, nolrz)</string>
@@ -223,6 +223,7 @@
     <string-array name="aspect_ratio_options">
         <item>На весь экран (Ultrawide Hor+)</item>
         <item>Оригинал 16:9</item>
+        <item>4:3 · Ver+ (beta)</item>
     </string-array>
 
     <string name="section_perf_profile">ПРОИЗВОДИТЕЛЬНОСТЬ И ЯЗЫК</string>
@@ -245,7 +246,7 @@
     <string name="label_game_language">Язык игры:</string>
     <string name="desc_game_language">Задаёт язык Xbox 360 внутри игры. Патчи перевода PT-BR (Tokyo Games / XEX Brasil RGH) используют слот EN или ES; поддерживаются образы Base 1.0 и TU2.</string>
     <string name="label_aspect_ratio">Соотношение сторон:</string>
-    <string name="desc_aspect_ratio">На весь экран — расширенный обзор Hor+ без растяжения. 16:9 сохраняет исходные пропорции.</string>
+    <string name="desc_aspect_ratio">Ver+ увеличивает обзор по вертикали на экранах 4:3 в нативном режиме. Xenos сохраняет 16:9.</string>
     <string name="label_touch_camera_swipe">Управление камерой жестами</string>
     <string name="desc_touch_camera_swipe">Проведите пальцем по правой части экрана, чтобы повернуть камеру.</string>
     <string name="label_auto_hide_hud">Автоскрытие кнопок (видео и бездействие)</string>

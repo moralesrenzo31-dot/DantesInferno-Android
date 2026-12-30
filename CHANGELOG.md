@@ -4,6 +4,16 @@ All notable releases of the **Dante's Inferno Native Android ARM64 Port** (Launc
 
 ---
 
+## [v1.0.31 · Build 35](https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/tag/v1.0.31-build.35)
+
+- Fixed missing startup steps for Title Update 2, both integrated and installed over Base. Reports #4, #8, #11, #19 and #22 reached the same failure during loading.
+- Fixed a crash in the base game when an object was missing (#12). Prepared 13 fixed graphics programs when building the APK to avoid the startup crash seen in a REDMAGIC 9 Pro log (#18).
+- Reuse equivalent graphics settings and avoid duplicate work across threads. Refresh graphics state when returning to the app. Frame rate and cutscene results still need device tests (#7, #12, #15, #16).
+- Added an optional Native 4:3 Ver+ view (#24) and experimental checks for compatible Android Mesa packages for Mali and Xclipse (#23). Drivers are not bundled.
+- Diagnostics now distinguish the current run from an earlier crash and show which driver was used. Please attach a fresh diagnostic after a failed test.
+- POCO F5 Pro tested in Native mode. Other devices and TU2 need confirmation. The Android version name remains 1.0.31.
+- ARM64 APK · 39,778,517 bytes · SHA-256 `3004355f68dd6be519d2c21d0f5159ebc28ffe9506b6f5b45a0725cbfbb6dff1`
+
 ## `v1.0.31` (`versionCode 33` · `DI31`) · Console Launcher, Atomic Saves, TU2 Thunks, Surface Recovery & System Vulkan PSO Cache
 
 - **APK SHA-256 (`dantes_inferno_arm64.apk`):** `73945f65a74295a3551dea66e62b0283bf115a341feb02b9ba9ef0ed84d750e2` (`versionName = 1.0.31`, `versionCode = 33`, `40,799,529` bytes, 16 KiB ELF `LOAD` alignment on both `libdantes_inferno.so` and `libdantes_inferno_tu2.so`, matching v2 signing certificate for in-place upgrade over `v1.0.28`–`v1.0.30`).

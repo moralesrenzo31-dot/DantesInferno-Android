@@ -7222,25 +7222,27 @@ void PollAudioDiagnostics() noexcept {
   DrainAudioSnapshot();
 }
 
-// One native producer, one SDL consumer. Only the first slow frame in
-// each window is sampled. No formatting, locks or disk I/O on the renderer.
+// Keep the slowest sample, including multi-second stalls. The renderer
+// never waits for SDL, formats strings or writes to disk here.
 struct SlowFrameSample {
   uint64_t frame, post_ps;
   float ms;
   uint32_t draws, resolves;
   uint32_t pso_new, tex_new;
-  float pso_ms, tex_ms;
+  float pso_ms, tex_ms, resolve_ms, previous_present_ms;
 };
 static SlowFrameSample s_slow_sample{};
-static std::atomic<bool> s_slow_pending{false};
-static std::atomic<uint32_t> s_slow_count{0};
+static std::atomic_flag s_slow_busy = ATOMIC_FLAG_INIT;
+static uint32_t s_slow_count = 0;
 void NoteSlowFrame(uint64_t frame, float ms, uint32_t draws, uint32_t resolves,
                    uint64_t post_ps, uint32_t pso_new, float pso_ms,
-                   uint32_t tex_new, float tex_ms) noexcept {
-  s_slow_count.fetch_add(1, std::memory_order_relaxed);
-  if (s_slow_pending.load(std::memory_order_acquire)) return;
-  s_slow_sample = {frame, post_ps, ms, draws, resolves, pso_new, tex_new, pso_ms, tex_ms};
-  s_slow_pending.store(true, std::memory_order_release);
+                   uint32_t tex_new, float tex_ms, float resolve_ms, float previous_present_ms) noexcept {
+  if (s_slow_busy.test_and_set(std::memory_order_acquire)) return;
+  if (!s_slow_count || ms > s_slow_sample.ms)
+    s_slow_sample = {frame, post_ps, ms, draws, resolves, pso_new, tex_new, pso_ms, tex_ms,
+                     resolve_ms, previous_present_ms};
+  ++s_slow_count;
+  s_slow_busy.clear(std::memory_order_release);
 }
 
 void LogVulkanStageProfile(uint64_t window_frames, int64_t window_ms) noexcept {
@@ -7273,19 +7275,26 @@ void LogVulkanStageProfile(uint64_t window_frames, int64_t window_ms) noexcept {
         "SMOKE session={} matched={} filtered={} released={} frames={}",
         menu::session.load(std::memory_order_relaxed), matched, filtered, released, window_frames));
   }
-  if (slow_reports < 8 && s_slow_pending.load(std::memory_order_acquire)) {
-    const auto sample = s_slow_sample;
-    const auto count = s_slow_count.exchange(0, std::memory_order_relaxed);
-    s_slow_pending.store(false, std::memory_order_release);
+  SlowFrameSample sample{};
+  uint32_t count = 0;
+  if (!s_slow_busy.test_and_set(std::memory_order_acquire)) {
+    sample = s_slow_sample;
+    count = s_slow_count;
+    s_slow_count = 0;
+    s_slow_busy.clear(std::memory_order_release);
+  }
+  if (count && (slow_reports < 8 || (slow_reports < 12 && sample.ms >= 500.0f))) {
     ++slow_reports;
     WriteBootDiagnosticLine(fmt::format(
         "NATIVE-SLOW f={} ms={:.1f} draws={} resolves={} psoNew={} psoMs={:.1f} "
         "texNew={} texMs={:.1f} lowFx={} postDepthPS=0x{:016X} "
-        "over80={} frames={} windowMs={} waitMaxMs={:.1f} presentMaxMs={:.1f} gpuMaxMs={:.1f}",
+        "over80={} frames={} windowMs={} waitMaxMs={:.1f} presentMaxMs={:.1f} gpuMaxMs={:.1f} "
+        "resolveMs={:.1f} prevPresentMs={:.1f} windowFenceMs={:.1f} windowRegWaitMs={:.1f}",
         sample.frame, sample.ms, sample.draws, sample.resolves,
         sample.pso_new, sample.pso_ms, sample.tex_new, sample.tex_ms,
         int(rex::cvar::Query<bool>("dante_low_end_effects")), sample.post_ps, count,
-        window_frames, window_ms, wait_max_ns * 1e-6, pres_max_ns * 1e-6, gpu_hw_max_ns * 1e-6));
+        window_frames, window_ms, wait_max_ns * 1e-6, pres_max_ns * 1e-6, gpu_hw_max_ns * 1e-6,
+        sample.resolve_ms, sample.previous_present_ms, gfence_ns * 1e-6, wrm_ns * 1e-6));
   }
 
   const uint64_t raw_rps = g_vk_prof.raw_rp_count.exchange(0, std::memory_order_relaxed);

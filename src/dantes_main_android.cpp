@@ -789,6 +789,36 @@ extern "C" __attribute__((visibility("default"))) SDLMAIN_DECLSPEC int SDLCALL S
 #if defined(__ANDROID__)
 #include <jni.h>
 #include "android_menu_hooks.inl"
+#include "android_vertical_aspect.h"
+
+// The perspective builders write m[0] = -cot(FOV/2) and m[5] = aspect * cot(FOV/2).
+// Preserve the horizontal FOV and extend the visible vertical range on 4:3.
+#if defined(DANTES_TU2_BUILD)
+REX_EXTERN(__imp__sub_824E2048);
+REX_HOOK_RAW(sub_824E2048) {
+  ctx.f2.f64 = dantes::vertical::ProjectionAspect(ctx.f2.f64);
+  __imp__sub_824E2048(ctx, base);
+}
+#else
+REX_EXTERN(__imp__sub_8251DC68);
+REX_HOOK_RAW(sub_8251DC68) {
+  ctx.f2.f64 = dantes::vertical::ProjectionAspect(ctx.f2.f64);
+  __imp__sub_8251DC68(ctx, base);
+}
+#endif
+
+#if !defined(DANTES_TU2_BUILD)
+// Base, #12: both callers (82394E40 and 82388C28) already handle an
+// unavailable entry. The lookup itself reads [pool + 49] before checking it.
+REX_EXTERN(__imp__sub_8237F150);
+REX_HOOK_RAW(sub_8237F150) {
+  if (ctx.r3.u32 == 0) {
+    ctx.r3.u64 = 0;
+    return;
+  }
+  __imp__sub_8237F150(ctx, base);
+}
+#endif
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_dantesinferno_game_MainActivity_setGameRootEnv(JNIEnv* env, jobject /* thiz */, jstring path) {
@@ -911,6 +941,7 @@ Java_com_dantesinferno_game_MainActivity_nativeSetExtendedConfig(
   g_graphics_config.perf_profile = perf_profile;
   g_graphics_config.user_language = user_language;
   g_graphics_config.ultrawide_aspect = ultrawide_aspect;
+  dantes::vertical::Configure(ultrawide_aspect, g_graphics_config.use_native_renderer);
   g_graphics_config.fifo_relaxed = fifo_relaxed;
   const int initial_limit = (fps_limit >= 30 && fps_limit <= 60) ? fps_limit : 60;
   g_graphics_config.extended_configured = true;
@@ -971,6 +1002,7 @@ Java_com_dantesinferno_game_MainActivity_nativeApplyLiveSettings(
   g_graphics_config.anisotropic = anisotropic;
   rex::cvar::SetFlagByName("anisotropic_override", std::to_string(anisotropic));
   g_graphics_config.ultrawide_aspect = ultrawide_aspect;
+  dantes::vertical::Configure(ultrawide_aspect, g_graphics_config.use_native_renderer);
   rex::cvar::SetFlagByName("present_safe_area_x", "100");
   rex::cvar::SetFlagByName("present_safe_area_y", "100");
   rex::cvar::SetFlagByName("present_allow_overscan_cutoff", "false");

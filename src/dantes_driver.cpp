@@ -211,7 +211,7 @@ void SetDriverConfig(const DriverConfig& config) {
   LOGI("DriverConfig updated: use_turnip=%d, driver_dir='%s', driver_name='%s', turbo=%d, a6xx_compat=%d",
        config.use_turnip, config.driver_dir.c_str(), config.driver_name.c_str(), config.enable_turbo, config.a6xx_compat);
 
-  if (config.use_turnip) {
+  if (config.use_turnip && !config.non_adreno) {
     if (config.a6xx_compat) {
       setenv("TU_DEBUG", "noubwc,nolrz", 1);
       setenv("DANTES_DISABLE_VK_BATCHER", "1", 1);
@@ -259,7 +259,7 @@ bool InitializeDriver() {
   std::string hook_dir = g_driver_config.hook_lib_dir;
   std::string full_path = driver_dir + driver_name;
 
-  LOGI("Attempting to load custom Turnip driver via AdrenoTools:");
+  LOGI("Attempting to load custom Vulkan driver via AdrenoTools:");
   LOGI("  Driver path: %s", full_path.c_str());
   LOGI("  Hook directory: %s", hook_dir.c_str());
 
@@ -302,7 +302,9 @@ bool InitializeDriver() {
   setenv("MESA_DISK_CACHE_SINGLE_FILE", "1", 1);
   LOGI("Mesa persistent shader disk cache configured at: %s", cache_dir.c_str());
 
-  if (g_driver_config.a6xx_compat) {
+  if (g_driver_config.non_adreno) {
+    LOGI("Non-Adreno Mesa HAL: skipping Turnip flags and KGSL controls");
+  } else if (g_driver_config.a6xx_compat) {
     // nolrz: Disables Low Resolution Z (avoids false depth-test discards / black screens).
     // noubwc: Disables Universal Bandwidth Compression (avoids WSI/AHB framebuffer glitches).
     // Note: Do NOT force sysmem! FBO renderpasses in Xenia/ReXGlue require GMEM tiling to resolve color buffers.
@@ -346,7 +348,7 @@ bool InitializeDriver() {
   // Set SDL hint to ensure SDL3 requests libvulkan.so
   SDL_SetHint("SDL_VULKAN_LIBRARY", "libvulkan.so");
 
-  if (g_driver_config.enable_turbo) {
+  if (!g_driver_config.non_adreno && g_driver_config.enable_turbo) {
     LOGI("Activating AdrenoTools GPU Turbo mode (KGSL_PROP_PWRCTRL=0)");
     adrenotools_set_turbo(true);
     g_last_applied_gpu_turbo = 1;
@@ -364,7 +366,7 @@ bool IsTurnipActive() {
 
 void SetGpuTurbo(bool enable) {
   std::lock_guard<std::mutex> lock(g_driver_mutex);
-  if (!g_adrenotools_vulkan_handle) return;
+  if (!g_adrenotools_vulkan_handle || g_driver_config.non_adreno) return;
   const int state = enable ? 1 : 0;
   if (g_last_applied_gpu_turbo == state) return;
   adrenotools_set_turbo(enable);
@@ -492,12 +494,13 @@ Java_com_dantesinferno_game_MainActivity_nativeSetDriverConfig(
     JNIEnv* env, jobject /*thiz*/,
     jstring driverDir, jstring driverName, jstring hookLibDir,
     jboolean useTurnip, jboolean enableTurbo, jboolean disableDebug,
-    jboolean a6xxCompat) {
+    jboolean a6xxCompat, jboolean nonAdreno) {
   dantes::driver::DriverConfig cfg;
   cfg.use_turnip = useTurnip;
-  cfg.enable_turbo = enableTurbo;
+  cfg.non_adreno = nonAdreno;
+  cfg.enable_turbo = enableTurbo && !nonAdreno;
   cfg.disable_debug = disableDebug;
-  cfg.a6xx_compat = a6xxCompat;
+  cfg.a6xx_compat = a6xxCompat && !nonAdreno;
 
   if (driverDir) {
     const char* c_dir = env->GetStringUTFChars(driverDir, nullptr);

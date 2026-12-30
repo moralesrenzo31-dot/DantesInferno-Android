@@ -260,10 +260,13 @@ public class GameConfigManager {
         return findMissingGameFile(getGameDir(context)) == null;
     }
 
-    public static File getCustomDriverDir(Context context) {
+    public static synchronized File getCustomDriverDir(Context context) {
         File dir = new File(context.getFilesDir(), "custom_driver");
         if (!dir.exists()) {
-            dir.mkdirs();
+            // Recover if the process stopped between the two installation renames.
+            File previous = new File(context.getFilesDir(), "custom_driver_previous");
+            if (previous.isDirectory()) previous.renameTo(dir);
+            else dir.mkdirs();
         }
         return dir;
     }
@@ -537,6 +540,8 @@ public class GameConfigManager {
         if (useTurnip && hasDriver) {
             String drvName = resolveBestDriverFileName(context, getCustomDriverDir(context), getDriverName(context));
             if (drvName == null) return context.getString(R.string.driver_desc_turnip_missing);
+            if (BootPolicy.panfrost(drvName) || BootPolicy.radv(drvName))
+                return (BootPolicy.panfrost(drvName) ? "Mesa PanVK" : "Mesa RADV") + " · " + drvName;
             String extra = isA6xxCompatEnabled(context) ? " (noubwc, nolrz)" : "";
             if (BootPolicy.adreno7(drvName) && (isAdreno6xxHardware() || isA6xxCompatEnabled(context))) {
                 extra += context.getString(R.string.driver_warn_a7xx_on_a6xx);
@@ -1091,15 +1096,20 @@ public class GameConfigManager {
     }
 
 
-    public static String extractDriverZip(Context context, android.net.Uri uri) throws Exception {
+    public static synchronized String extractDriverZip(Context context, android.net.Uri uri) throws Exception {
         File customDir = getCustomDriverDir(context);
         File stagingDir = new File(context.getFilesDir(), "custom_driver_staging");
-        deleteDirectoryContents(stagingDir);
+        if (!customDir.isDirectory()) throw new IOException("Driver directory unavailable");
+        if (stagingDir.exists() && !deleteDirectoryContents(stagingDir))
+            throw new IOException("Driver staging directory unavailable");
         if (!stagingDir.exists()) {
             stagingDir.mkdirs();
         }
 
         String metaLibraryName = null;
+        int minApi = 0;
+        long total = 0;
+        java.util.Set<String> names = new java.util.HashSet<>();
         try {
             try (java.io.InputStream rawIn = context.getContentResolver().openInputStream(uri)) {
                 if (rawIn == null) {
@@ -1124,11 +1134,14 @@ public class GameConfigManager {
                             continue;
                         }
                         File outFile = new File(stagingDir, simpleName);
+                        if (names.size() >= 256 || !names.add(simpleName.toLowerCase(java.util.Locale.ROOT)))
+                            throw new IOException("Invalid or duplicate driver entry");
 
                         if ("meta.json".equalsIgnoreCase(simpleName)) {
                             java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
                             int len;
                             while ((len = zipIn.read(buffer)) > 0) {
+                                if (baos.size() + len > 262144) throw new IOException("Driver metadata too large");
                                 baos.write(buffer, 0, len);
                             }
                             byte[] jsonBytes = baos.toByteArray();
@@ -1138,6 +1151,7 @@ public class GameConfigManager {
                             try {
                                 org.json.JSONObject json = new org.json.JSONObject(new String(jsonBytes, java.nio.charset.StandardCharsets.UTF_8));
                                 String lib = json.optString("libraryName", null);
+                                minApi = json.optInt("minApi", 0);
                                 if (lib != null && !lib.isEmpty()) {
                                     metaLibraryName = lib;
                                 }
@@ -1148,6 +1162,8 @@ public class GameConfigManager {
                             try (java.io.FileOutputStream fos = new java.io.FileOutputStream(outFile)) {
                                 int len;
                                 while ((len = zipIn.read(buffer)) > 0) {
+                                    total += len;
+                                    if (total > 384L * 1024 * 1024) throw new IOException("Driver ZIP too large");
                                     fos.write(buffer, 0, len);
                                 }
                             }
@@ -1159,22 +1175,26 @@ public class GameConfigManager {
 
             // Validate staged package BEFORE touching the currently installed driver.
             String resolvedLibraryName = resolveBestDriverFileName(context, stagingDir, metaLibraryName);
-            if (resolvedLibraryName == null) {
+            if (resolvedLibraryName == null || minApi > android.os.Build.VERSION.SDK_INT
+                    || !BootPolicy.isArm64Library(new File(stagingDir, resolvedLibraryName))
+                    || ((BootPolicy.panfrost(resolvedLibraryName) || BootPolicy.radv(resolvedLibraryName))
+                        && !resolvedLibraryName.equals(metaLibraryName))) {
                 Log.w(TAG, "Rejected driver ZIP: no suitable Vulkan library found for this GPU");
                 return null;
             }
 
-            deleteDirectoryContents(customDir);
-            File[] stagedFiles = stagingDir.listFiles();
-            if (stagedFiles != null) {
-                for (File staged : stagedFiles) {
-                    if (!staged.isFile()) continue;
-                    File dest = new File(customDir, staged.getName());
-                    if (!staged.renameTo(dest)) {
-                        Files.copy(staged.toPath(), dest.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-                    }
-                }
+            File backup = new File(context.getFilesDir(), "custom_driver_previous");
+            if (backup.exists()) {
+                deleteDirectoryContents(backup);
+                if (!backup.delete()) throw new IOException("Cannot prepare driver backup");
             }
+            if (!customDir.renameTo(backup)) throw new IOException("Cannot back up active driver");
+            if (!stagingDir.renameTo(customDir)) {
+                if (!backup.renameTo(customDir)) throw new IOException("Driver retained in custom_driver_previous");
+                throw new IOException("Cannot switch driver");
+            }
+            deleteDirectoryContents(backup);
+            backup.delete();
 
             setTurnipEnabled(context, true);
             setTurboEnabled(context, BootPolicy.allowAdrenoTurbo(true, resolvedLibraryName, isMediaTek()));
@@ -1193,13 +1213,12 @@ public class GameConfigManager {
         // Compatibility controls GPU flags. It does not change hardware family.
         String gpu = RendererSession.hardware(context).gpu.toLowerCase(java.util.Locale.ROOT)
                 .replace("(tm)", "").replace(" ", "");
-        boolean mali = isMediaTek() || gpu.contains("mali");
-        boolean adreno = gpu.contains("adreno") || isAdreno6xxHardware();
-        File[] files = customDir.listFiles();
-        if (adreno && !mali && files != null) {
-            files = java.util.Arrays.stream(files).filter(file -> !BootPolicy.panfrost(file.getName()))
-                    .toArray(File[]::new);
-        }
-        return BootPolicy.select(files, metaResolvedName, isAdreno6xxHardware() || gpu.contains("adreno6"), mali);
+        return BootPolicy.select(customDir.listFiles(), metaResolvedName,
+                isAdreno6xxHardware() || gpu.contains("adreno6"), driverFamily(gpu));
+    }
+
+    static BootPolicy.Gpu driverFamily(String gpu) {
+        String soc = android.os.Build.VERSION.SDK_INT >= 31 ? String.valueOf(android.os.Build.SOC_MODEL) : "";
+        return BootPolicy.gpuFamily(gpu, soc, isMediaTek());
     }
 }

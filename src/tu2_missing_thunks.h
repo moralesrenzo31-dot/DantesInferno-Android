@@ -31,6 +31,20 @@ inline constexpr uint32_t kTu2PhysicalAllocSingleton = 0x82B64998u;
 inline constexpr uint32_t kTu2PhysicalAllocFn = 0x82531488u;
 inline constexpr uint32_t kTu2PhysicalAllocBlr = 0x82531470u;
 inline constexpr uint32_t kTu2XPhysicalAllocFn = 0x8281CB98u;
+inline constexpr uint32_t kTu2SubobjectFn = 0x8270A800u;
+
+// The TU2 vtable entry returns the member at +136, not the owning object.
+// Verify both instructions before installing a handler for this TU2 build.
+template <typename ReadableFn>
+inline bool MatchesSubobjectGetter(const uint8_t* base, ReadableFn&& readable) noexcept {
+  return base && readable(kTu2SubobjectFn, 8u) &&
+         guest::Load32(base, kTu2SubobjectFn) == 0x38630088u &&
+         guest::Load32(base, kTu2SubobjectFn + 4u) == 0x4E800020u;
+}
+
+inline void GetTu2Subobject(PPCContext& ctx, uint8_t*) noexcept {
+  ctx.r3.u64 += 136u;
+}
 
 inline constexpr uint32_t kTu2ForwardThunkAddrs[4] = {
     0x825B4998u,
@@ -59,6 +73,51 @@ inline bool DecodeUnconditionalBranch(uint32_t pc, uint32_t insn, uint32_t& out_
 
 inline int16_t SignExtend16(uint32_t insn) noexcept {
   return static_cast<int16_t>(insn & 0xFFFFu);
+}
+
+// TU2 startup runs a table of indirect initializers. The generated mapping
+// jumps from 82948730 to 82948C28. Only accept the 51 aligned descriptor
+// constructors and the final zero-initializer from this gap. Decode the live
+// instructions, validate the data ranges, then call the existing guest body.
+template <typename AccessFn, typename StoreFn, typename ClearFn>
+inline bool TryStartupInitializer(uint32_t pc, PPCContext& ctx, uint8_t* base,
+                                  AccessFn&& access, StoreFn&& store, ClearFn&& clear) noexcept {
+  constexpr uint32_t first = 0x82948748u, last = 0x82948C10u;
+  if (!base || pc < first || pc > last || (pc - first) % 24u != 0 ||
+      !access(pc, pc == last ? 20u : 24u, false)) return false;
+  const auto word = [&](uint32_t i) { return guest::Load32(base, pc + i * 4u); };
+  uint32_t dest = 0;
+  if (pc == last) {
+    if (word(0) != 0x3D6082B8u || word(1) != 0x38A0002Cu ||
+        word(2) != 0x386B6F88u || word(3) != 0x38800000u ||
+        !DecodeUnconditionalBranch(pc + 16u, word(4), dest) || dest != 0x828773D0u ||
+        !access(0x82B86F88u, 44u, true)) return false;
+    ctx.r11.s64 = static_cast<int32_t>(0x82B80000u);
+    ctx.r3.s64 = ctx.r11.s64 + 28552;
+    ctx.r4.s64 = 0;
+    ctx.r5.s64 = 44;
+    clear(ctx, base);
+    return true;
+  }
+  const uint32_t hi = word(0), src = word(2), dst = word(3), count = word(4);
+  if (hi < 0x3D608200u || hi > 0x3D608202u || word(1) != 0x3D4082B8u ||
+      (src >> 16) != 0x388Bu || (dst >> 16) != 0x386Au ||
+      count < 0x38A00001u || count > 0x38A00014u ||
+      !DecodeUnconditionalBranch(pc + 20u, word(5), dest) || dest != 0x826B89A0u) return false;
+  const int64_t r11 = static_cast<int32_t>(hi << 16);
+  const int64_t r10 = static_cast<int32_t>(0x82B80000u);
+  const uint32_t source = static_cast<uint32_t>(r11 + SignExtend16(src));
+  const uint32_t slot = static_cast<uint32_t>(r10 + SignExtend16(dst));
+  if (source < 0x82000000u || source >= 0x82020000u || (source & 3u) ||
+      slot < 0x82B86D80u || slot > 0x82B86F78u || (slot & 7u) ||
+      !access(source, 4u, false) || !access(slot, 8u, true)) return false;
+  ctx.r11.s64 = r11;
+  ctx.r10.s64 = r10;
+  ctx.r4.s64 = r11 + SignExtend16(src);
+  ctx.r3.s64 = r10 + SignExtend16(dst);
+  ctx.r5.s64 = SignExtend16(count);
+  store(ctx, base);
+  return true;
 }
 
 // Verifies the exact 20-instruction PPC32 body of PhysicalAllocator::Alloc
@@ -151,6 +210,7 @@ enum class ThunkMatchKind : uint8_t {
   kMoveR4ToR3TailBranch,
   kDirectVtableForward,
   kOuterVtableForward,
+  kSubobjectGetter,
 };
 
 // Safe bounded live-PPC thunk executor for TU2-only unregistered vtable/adjuster
@@ -165,6 +225,10 @@ inline ThunkMatchKind TryExecuteUnresolvedThunk(uint32_t target, PPCContext& ctx
     return ThunkMatchKind::kNone;
   }
 
+  if (target == kTu2SubobjectFn && MatchesSubobjectGetter(base, readable)) {
+    GetTu2Subobject(ctx, base);
+    return ThunkMatchKind::kSubobjectGetter;
+  }
   if (MatchesPhysicalAllocatorAlloc(base, target, readable)) {
     ExecutePhysicalAllocatorAlloc(ctx, base, readable, x_physical_alloc);
     return ThunkMatchKind::kPhysicalAllocatorAlloc;

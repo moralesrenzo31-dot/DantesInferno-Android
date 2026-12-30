@@ -32,29 +32,49 @@ final class BootPolicy {
         return name.contains("panfrost") || name.contains("panvk");
     }
 
-    static boolean suitable(String name, boolean a6, boolean mediatek) {
-        if (name == null || name.contains("/") || name.contains("\\") || !name.endsWith(".so")) return false;
-        String lower = name.toLowerCase(Locale.ROOT);
-        if (mediatek) {
-            return !adreno6(lower) && !adreno7(lower) && !lower.contains("adreno")
-                    && !lower.contains("turnip") && !lower.contains("freedreno")
-                    && !lower.contains("purple");
-        }
-        return !(a6 && (adreno7(lower) || panfrost(lower)));
+    static boolean radv(String raw) {
+        String n = raw == null ? "" : raw.toLowerCase(Locale.ROOT);
+        return n.contains("radv") || n.contains("radeon") || n.contains("xclipse");
     }
 
-    static String select(File[] files, String preferred, boolean a6, boolean mediatek) {
+    enum Gpu { ADRENO, MALI, XCLIPSE, UNKNOWN, OTHER }
+
+    static Gpu gpuFamily(String gpu, String soc, boolean mediatek) {
+        String id = gpu.toLowerCase(Locale.ROOT);
+        if (id.contains("adreno") || id.contains("turnip") || id.contains("freedreno")) return Gpu.ADRENO;
+        if (id.contains("xclipse") || id.contains("radv") || id.contains("radeon")) return Gpu.XCLIPSE;
+        if (id.contains("mali") || id.contains("immortalis") || panfrost(id)) return Gpu.MALI;
+        if (id.contains("powervr") || id.contains("maleoon")) return Gpu.OTHER;
+        String chip = soc.toLowerCase(Locale.ROOT).replace(" ", "");
+        if (chip.contains("exynos2200") || chip.contains("exynos2400")
+                || chip.contains("exynos1480") || chip.contains("exynos1580")) return Gpu.XCLIPSE;
+        return mediatek ? Gpu.MALI : Gpu.UNKNOWN;
+    }
+
+    private static boolean suitable(String name, boolean a6, Gpu family) {
+        if (name == null || name.contains("/") || name.contains("\\") || !name.endsWith(".so")) return false;
+        String lower = name.toLowerCase(Locale.ROOT);
+        // Only Android Vulkan entry libraries. Linux/Wayland ICDs can't be used by the HAL loader.
+        if (lower.contains("glibc") || lower.contains("wayland") || lower.contains("linux")) return false;
+        if (family == Gpu.OTHER) return false;
+        boolean mesaEntry = lower.startsWith("vulkan.") || lower.startsWith("libvulkan_");
+        if (family == Gpu.MALI) return mesaEntry && panfrost(lower) && !radv(lower);
+        if (family == Gpu.XCLIPSE) return mesaEntry && radv(lower) && !panfrost(lower);
+        return !radv(lower) && !panfrost(lower) && !(a6 && adreno7(lower));
+    }
+
+    static String select(File[] files, String preferred, boolean a6, Gpu family) {
         String result = null;
         int best = -1;
         if (files == null) return null;
         for (File file : files) {
             String name = file.getName();
-            if (!suitable(name, a6, mediatek) || !file.isFile() || file.length() == 0) continue;
+            if (!suitable(name, a6, family) || !file.isFile() || file.length() == 0) continue;
             String lower = name.toLowerCase(Locale.ROOT);
             int score;
             if (name.equals(preferred)) score = 5;
-            else if (mediatek && panfrost(lower)) score = 4;
-            else if (!mediatek && (a6 ? adreno6(lower) : adreno7(lower))) score = 4;
+            else if (panfrost(lower) || radv(lower)) score = 4;
+            else if (a6 ? adreno6(lower) : adreno7(lower)) score = 4;
             else if (lower.contains("freedreno") || lower.contains("turnip")
                     || lower.contains("purple") || panfrost(lower)) score = 3;
             else if (lower.startsWith("vulkan.") || lower.startsWith("libvulkan")) score = 2;
@@ -73,7 +93,26 @@ final class BootPolicy {
     }
 
     static boolean allowAdrenoTurbo(boolean useCustomDriver, String driverName, boolean mediatek) {
-        return useCustomDriver && !mediatek && !panfrost(driverName);
+        return useCustomDriver && !mediatek && !panfrost(driverName) && !radv(driverName);
+    }
+
+    static boolean isArm64Library(File file) {
+        try (java.io.DataInputStream in = new java.io.DataInputStream(new java.io.FileInputStream(file))) {
+            byte[] h = new byte[64];
+            in.readFully(h);
+            return h[0] == 0x7f && h[1] == 'E' && h[2] == 'L' && h[3] == 'F'
+                    && h[4] == 2 && h[5] == 1 && h[16] == 3 && h[17] == 0
+                    && (h[18] & 255) == 183 && h[19] == 0;
+        } catch (java.io.IOException e) {
+            return false;
+        }
+    }
+
+    static double displayAspect(int mode, int width, int height, boolean nativeRenderer) {
+        if (width <= 0 || height <= 0) return 0;
+        double ratio = (double) Math.max(width, height) / Math.min(width, height);
+        if (mode == 2) return nativeRenderer && ratio < 1.77 ? ratio : 0;
+        return mode == 0 ? (ratio > 1.79 ? ratio : 2.15) : 0;
     }
 
     static File findFileCaseInsensitive(File dir, String expectedName) {

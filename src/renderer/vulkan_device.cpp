@@ -25,9 +25,14 @@
 
 #include <rex/logging/macros.h>
 
+#if !defined(__ANDROID__)
 #include <glslang/Public/ShaderLang.h>
 #include <glslang/Include/ResourceLimits.h>
 #include <SPIRV/GlslangToSpv.h>
+#else
+#include <span>
+#include <string_view>
+#endif
 
 #if defined(__ANDROID__)
 #include <android/log.h>
@@ -42,6 +47,7 @@ void WriteBootDiagnosticLine(const std::string& line);
 #include <cmath>
 #include <vector>
 
+#if !defined(__ANDROID__)
 // DiligentCore is built without glslang (DILIGENT_NO_GLSLANG): its vendored
 // glslang/SPIRV-Tools collide with the SDK's equivalents by target name.
 // Shaders are compiled to SPIR-V here with the SDK's glslang instead.
@@ -50,6 +56,7 @@ void WriteBootDiagnosticLine(const std::string& line);
 namespace glslang {
 extern const TBuiltInResource DefaultTBuiltInResource;
 }
+#endif
 
 namespace renderer {
 
@@ -450,6 +457,9 @@ void main() {
 }
 )";
 
+#if defined(__ANDROID__)
+#include "android_fixed_shaders.inc"
+#else
 static bool CompileGlslToSpirv(const char* source, EShLanguage stage,
                                std::vector<uint32_t>& out_spirv) {
   static const bool glslang_ready = [] { return glslang::InitializeProcess(); }();
@@ -483,14 +493,25 @@ static bool CompileGlslToSpirv(const char* source, EShLanguage stage,
   glslang::GlslangToSpv(*program.getIntermediate(stage), out_spirv);
   return !out_spirv.empty();
 }
+#endif
 
 static Diligent::IShader* CreateShader(Diligent::IRenderDevice* device, const char* source,
                                        Diligent::SHADER_TYPE type, const char* name) {
+#if defined(__ANDROID__)
+  // Only the built-in renderer passes come through here. Game shaders use
+  // ShaderCache and the runtime SPIR-V translator, unchanged.
+  const auto spirv = AndroidFixedShader(source, type == Diligent::SHADER_TYPE_VERTEX);
+  if (spirv.empty()) {
+    dantes::WriteBootDiagnosticLine(std::string("Native fixed shader missing: ") + name);
+    return nullptr;
+  }
+#else
   std::vector<uint32_t> spirv;
   if (!CompileGlslToSpirv(
           source, type == Diligent::SHADER_TYPE_VERTEX ? EShLangVertex : EShLangFragment, spirv)) {
     return nullptr;
   }
+#endif
   Diligent::ShaderCreateInfo ci;
   ci.ByteCode = spirv.data();
   ci.ByteCodeSize = spirv.size() * sizeof(uint32_t);

@@ -14,7 +14,7 @@
 
 <p align="center">
   <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/latest">
-    <img src="https://img.shields.io/badge/⬇️_Скачать_APK-v1.0.31_(ARM64)-B92C20?style=for-the-badge" alt="Скачать APK" />
+    <img src="https://img.shields.io/badge/⬇️_Скачать_APK-v1.0.31_build_35_(ARM64)-B92C20?style=for-the-badge" alt="Скачать APK" />
   </a>
   <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/new/choose">
     <img src="https://img.shields.io/badge/🧪_Сообщить_FPS-GitHub-D4A762?style=for-the-badge" alt="Сообщить FPS" />
@@ -64,9 +64,11 @@
 
 ---
 
-## ✨ Что нового в `v1.0.31` (`versionCode 33`)
+## ✨ Что нового в `v1.0.31` (`versionCode 35`)
 
-- **SHA-256 APK (`dantes_inferno_arm64.apk`):** `73945f65a74295a3551dea66e62b0283bf115a341feb02b9ba9ef0ed84d750e2` (`40 799 529` байт, выравнивание ELF `16 KiB` для Base и TU2, совместимая подпись v2).
+**[Сборка 35](https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/tag/v1.0.31-build.35)** · Установите APK поверх текущей версии. Исправлены ошибки при запуске с TU2 и при подготовке графики. При смене локаций стало меньше повторных вычислений. В нативном режиме появилась настройка 4:3 Ver+. Сборку проверили на POCO F5 Pro в нативном режиме. Нужны повторные тесты на других устройствах.
+
+- **SHA-256 APK (`dantes_inferno_arm64.apk`):** `3004355f68dd6be519d2c21d0f5159ebc28ffe9506b6f5b45a0725cbfbb6dff1` (`39 778 517` байт, выравнивание ELF `16 KiB` для Base и TU2, совместимая подпись v2).
 - **Обновлённый лаунчер в консольном стиле (4 языка), «Моё устройство», атомарный бэкап сохранений и экспорт чистой диагностики (`DI31` + `sid=`):** автонастройка только при чистой установке с сохранением настроек и Turnip при обновлении, проверка конфликтов и откат при ошибке восстановления `.zip`.
 - **Исправления TU2 (#4, #11, #17, #19) и восстановления поверхности/кэша PSO (#18, #7, #12, #15, #16):** регистрация отсутствующих функций TU2 (`0x82531488`, `0x82531470`, `0x825B4998..E0`), удаление ошибочного `sub_8295BDB8`, импорт STFS/`.zip`, безопасное отключение `default.xexp` без потери сохранений, исправление восстановления Vulkan swapchain на Android 14 и сохранение `VkPipelineCache` на системном драйвере. Проверено на POCO F5 Pro; внешние устройства ожидают повторной проверки.
 

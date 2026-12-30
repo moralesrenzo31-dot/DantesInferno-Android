@@ -2,6 +2,7 @@
 #include "../menu_transition.h"
 #if defined(__ANDROID__)
 #include "menu_video.h"
+#include "../android_vertical_aspect.h"
 #endif
 
 #include "guest_gpu_state.h"
@@ -49,10 +50,12 @@
 #include <cstring>
 #include <exception>
 #include <map>
+#include <mutex>
 #include <set>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #if defined(__ANDROID__)
 #include <android/log.h>
@@ -214,6 +217,23 @@ static_assert([] {
 struct PipelineKeyHash {
   size_t operator()(const PipelineKey& k) const { return XXH3_64bits(&k, sizeof(k)); }
 };
+
+// Only canonicalize the host lookup. Keep the guest state in the recording
+// and in the particle/UI tests. Old and new recordings use exactly the same
+// on-disk format. Inactive state can't change the pixels of this draw.
+PipelineKey HostPipelineKey(PipelineKey key) {
+#if defined(__ANDROID__)
+  if (!key.depth_enable) {
+    key.depth_write = 0;
+    key.depth_func = dl::COMPARISON_FUNC_ALWAYS;
+  }
+  for (uint32_t i = 0; i < 4; ++i) {
+    if (!(key.color_mask & (0xFu << (4u * i)))) key.blend[i] = 0;
+  }
+  if (key.depth_bias_slope == 0x80000000u) key.depth_bias_slope = 0; // -0.0f
+#endif
+  return key;
+}
 
 dl::BLEND_FACTOR BlendFactor(xenos::BlendFactor f, bool alpha) {
   switch (f) {
@@ -432,6 +452,9 @@ struct DrawRenderer::Impl {
   std::vector<uint8_t> index_scratch;
   std::vector<uint32_t> index_gen_scratch;
   bool cached_ui_16_9 = false;
+#if defined(__ANDROID__)
+  float flat_content_scale = 1.0f;
+#endif
   bool cached_present_letterbox = false;
   bool cached_low_end_effects = false;
   uint64_t frame_depth_post_ps_hash = 0;
@@ -1220,6 +1243,9 @@ void DrawRenderer::SetBoundRenderTargets(uint32_t color_count, dl::ITextureView*
 
 void DrawRenderer::SetFrame(uint64_t frame) {
   impl_->frame = frame;
+#if defined(__ANDROID__)
+  impl_->flat_content_scale = dantes::vertical::FlatContentScale();
+#endif
   impl_->InvalidateBoundState();
   impl_->cached_ui_16_9 = REXCVAR_GET(dante_ui_16_9);
   impl_->cached_present_letterbox = rex::cvar::Query<bool>("present_letterbox");
@@ -1247,6 +1273,9 @@ void DrawRenderer::Precompile(const std::vector<StoredDraw>& draws, const Shader
     dl::RefCntAutoPtr<dl::IPipelineState> pso;
   };
   std::vector<Built> built(draws.size());
+  std::mutex pending_mutex;
+  std::unordered_set<PipelineKey, PipelineKeyHash> pending;
+  pending.reserve(draws.size());
   RunParallel(draws.size(), threads, [&](size_t i, uint32_t) {
     const StoredPipeline& p = draws[i].pipeline;
     Built& b = built[i];
@@ -1273,7 +1302,16 @@ void DrawRenderer::Precompile(const std::vector<StoredDraw>& draws, const Shader
         slope *= xenos::kPolygonOffsetScaleSubpixelUnit * scale;
         std::memcpy(&b.key.depth_bias_slope, &slope, sizeof(float));
       }
-      if (!m.pipelines.count(b.key)) b.pso = m.CreatePso(b.key, b.shaders);
+      b.key = HostPipelineKey(b.key);
+      if (!m.pipelines.count(b.key)) {
+        // The global map is populated only after all workers finish. Claim
+        // equivalent PSOs here, keeping driver compilation outside the lock.
+        {
+          std::lock_guard lock(pending_mutex);
+          b.ready = pending.insert(b.key).second;
+        }
+        if (b.ready) b.pso = m.CreatePso(b.key, b.shaders);
+      }
     }
     ++done;
   });
@@ -1452,7 +1490,8 @@ bool DrawRenderer::DrawUnchecked(const rg::RegisterFile& regs, const TranslatedS
     std::memcpy(&key.depth_bias_slope, &slope, sizeof(float));
   }
   Pipeline* pipeline = nullptr;
-  if (auto hit = m.pipelines.find(key); hit != m.pipelines.end()) {
+  const PipelineKey host_key = HostPipelineKey(key);
+  if (auto hit = m.pipelines.find(host_key); hit != m.pipelines.end()) {
     if (hit->second.pso) pipeline = &hit->second;
   } else {
     // The pipeline in guest terms, recorded the first time it is created.
@@ -1486,7 +1525,7 @@ bool DrawRenderer::DrawUnchecked(const rg::RegisterFile& regs, const TranslatedS
       g.depth_format = p.key.depth_format;
       g.flags = p.flags;
     }
-    pipeline = m.CreatePipeline(key, shaders, m.storage ? &record : nullptr);
+    pipeline = m.CreatePipeline(host_key, shaders, m.storage ? &record : nullptr);
   }
   if (!pipeline) {
     ++m.skipped_pipeline;
@@ -2056,11 +2095,21 @@ bool DrawRenderer::DrawUnchecked(const rg::RegisterFile& regs, const TranslatedS
   vp.MinDepth = viewport.z_min;
   vp.MaxDepth = viewport.z_max;
   const bool ui_squeeze_x = scale_x > scale_y && ui_shader;
-  const bool ui_squeeze_y = scale_x < scale_y && ui_shader && !StandardDefinitionMode();
+#if defined(__ANDROID__)
+  // Match FrontMenuTouch's centered 16:9 region. Do not resize render targets,
+  // light buffers, shadows or 3D geometry for the sake of the UI.
+  const bool vertical_flat = m.flat_content_scale < 1.0f && targets.width == 1280 &&
+      targets.height == 720 && (is_ui_vs || (video_planes >= 3 && video_luma));
+  const float vertical_scale = m.flat_content_scale;
+#else
+  constexpr bool vertical_flat = false;
+  constexpr float vertical_scale = 1.0f;
+#endif
+  const bool ui_squeeze_y = vertical_flat || (scale_x < scale_y && ui_shader && !StandardDefinitionMode());
   const float ui_center_x = 0.5f * float(host_x(targets.width));
   const float ui_factor_x = scale_y / scale_x;
   const float ui_center_y = 0.5f * float(host_y(targets.height));
-  const float ui_factor_y = scale_x / scale_y;
+  const float ui_factor_y = vertical_flat ? vertical_scale : scale_x / scale_y;
   if (ui_squeeze_x) {
     vp.TopLeftX = ui_center_x + (vp.TopLeftX - ui_center_x) * ui_factor_x;
     vp.Width *= ui_factor_x;

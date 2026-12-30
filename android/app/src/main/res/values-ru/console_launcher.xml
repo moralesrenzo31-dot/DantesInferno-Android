@@ -59,7 +59,7 @@
     <string name="console_device_turnip_optional">Драйвер Turnip: по желанию. Системный Vulkan работает стабильно; можно также протестировать Mesa Turnip v25–v27 (с nolrz).</string>
     <string name="console_device_turnip_avoid">Драйвер Turnip: НЕ рекомендуется на Adreno 750/8xx (вызывает чёрный экран). Используйте системный Vulkan + Нативный.</string>
     <string name="console_device_turnip_compat">Драйвер Turnip: по желанию для Adreno 6xx. При использовании Turnip включите Безопасный режим (noubwc, nolrz).</string>
-    <string name="console_device_turnip_mali">Драйвер Turnip: не поддерживается на Mali и не-Adreno GPU. Оставьте системный Vulkan.</string>
+    <string name="console_device_turnip_mali">Рекомендуется системный Vulkan. Для тестирования используйте совместимый пакет Android с PanVK для Mali или RADV для Xclipse.</string>
     <string name="console_device_apply_btn">ПРИМЕНИТЬ РЕКОМЕНДУЕМЫЕ НАСТРОЙКИ</string>
     <string name="console_device_open_drivers_btn">НАСТРОЙКИ ДРАЙВЕРОВ</string>
     <string name="console_device_applied_toast">Рекомендуемые настройки применены для %1$s.</string>
@@ -112,7 +112,7 @@
     <string name="opt_present_effect">Фильтр изображения</string>
     <string name="opt_anisotropic">Анизотропная фильтрация</string>
     <string name="opt_active_driver">Активный драйвер GPU</string>
-    <string name="opt_install_turnip">Установить драйвер Turnip</string>
+    <string name="opt_install_turnip">Установить драйвер Vulkan</string>
     <string name="opt_restore_system_driver">Использовать системный Vulkan</string>
     <string name="opt_auto_hide_hud">Скрывать HUD в видео и при простое</string>
     <string name="opt_camera_sensitivity">Чувствительность камеры</string>
@@ -126,13 +126,13 @@
     <string name="driver_verdict_none_needed_title">ДОП. ДРАЙВЕР НЕ ТРЕБУЕТСЯ · %1$s</string>
     <string name="driver_verdict_optional_detail">Ваш GPU отлично работает с системным драйвером Vulkan в нативном режиме без установки драйверов. По желанию можно протестировать: %1$s.</string>
     <string name="driver_verdict_avoid_title">НЕ УСТАНАВЛИВАЙТЕ TURNIP НА ЭТОТ GPU · %1$s</string>
-    <string name="driver_verdict_mali_title">ИСПОЛЬЗУЙТЕ ТОЛЬКО СИСТЕМНЫЙ VULKAN · %1$s</string>
+    <string name="driver_verdict_mali_title">РЕКОМЕНДУЕТСЯ СИСТЕМНЫЙ VULKAN · %1$s</string>
     <string name="driver_verdict_a6xx_title">РЕКОМЕНДУЕТСЯ: СИСТЕМНЫЙ VULKAN + НАТИВНЫЙ 540p · %1$s</string>
     <string name="driver_verdict_a6xx_detail">Стабильно работает с системным Vulkan + Нативный 540p + Лёгкие эффекты (30 FPS). По желанию для Adreno 6xx: %1$s с Безопасным режимом (noubwc, nolrz).</string>
 
     <string name="home_verdict_no_driver">Драйвер не нужен · Системный Vulkan + Нативный</string>
     <string name="home_verdict_avoid_turnip">Системный Vulkan + Нативный (не ставьте Turnip)</string>
-    <string name="home_verdict_mali_system">Только системный Vulkan (Turnip не для Mali)</string>
+    <string name="home_verdict_mali_system">Рекомендуется системный Vulkan</string>
     <string name="home_verdict_a6xx_native">Рекомендуется: Нативный 540p · 30 FPS · Системный Vulkan</string>
     <string name="home_pill_apply_optimal">⚡ ПРИМЕНИТЬ ОПТИМАЛЬНЫЕ НАСТРОЙКИ</string>
 

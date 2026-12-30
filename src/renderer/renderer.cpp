@@ -56,7 +56,7 @@ void CountNativeBlit() noexcept;
 void CountNativePresentFailure() noexcept;
 void NoteSlowFrame(uint64_t frame, float ms, uint32_t draws, uint32_t resolves,
                    uint64_t post_ps, uint32_t pso_new, float pso_ms,
-                   uint32_t tex_new, float tex_ms) noexcept;
+                   uint32_t tex_new, float tex_ms, float resolve_ms, float previous_present_ms) noexcept;
 void WriteBootDiagnosticLine(const std::string& line);
 void ReportHudSceneFrame(uint32_t draws, bool fullscreen_video) noexcept;
 }  // namespace dantes
@@ -1017,6 +1017,11 @@ uint32_t g_clear_color_calls = 0, g_clear_depth_calls = 0, g_clear_stencil_calls
 uint32_t g_flush_start = 0;
 // Per-window nanosecond stage profiling for live Android telemetry.
 uint64_t g_prof_state_ns = 0, g_prof_shader_ns = 0, g_prof_resolve_ns = 0, g_prof_swap_ns = 0;
+#if defined(__ANDROID__)
+std::chrono::steady_clock::time_point g_slow_sample_time{};
+uint64_t g_frame_resolve_ns = 0;
+float g_previous_present_ms = 0;
+#endif
 
 // Small resolves and resolves into 3D textures are written back to guest
 // memory, one frame late: the game reads some on the CPU (64x8 k_32_FLOAT scene
@@ -2045,16 +2050,26 @@ void Stop() {
 
 void SuspendSurface() {
   std::lock_guard lock(g_mutex);
+#if defined(__ANDROID__)
+  g_slow_sample_time = {};
+#endif
   if (g_frame >= 1 && !g_startup_marker.empty()) {
     std::error_code ec;
     std::filesystem::remove(g_startup_marker, ec);
   }
   SavePsoCacheAsyncLocked();
+  // Suspend can occur between two guest draws. Diligent Flush releases the
+  // bound PSO, so the next draw also needs to rebind its targets and buffers.
+  if (g_draw_renderer) g_draw_renderer->InvalidateBoundState();
   if (g_device) g_device->SuspendSurface();
 }
 
 bool ResumeSurface() {
   std::lock_guard lock(g_mutex);
+#if defined(__ANDROID__)
+  g_slow_sample_time = {};
+#endif
+  if (g_draw_renderer) g_draw_renderer->InvalidateBoundState();
   return g_device ? g_device->ResumeSurface() : false;
 }
 
@@ -2213,9 +2228,13 @@ void AfterResolve(const CallArgs& a, const uint8_t* base, uint8_t clear_stencil)
   struct ResTimerGuard {
     std::chrono::steady_clock::time_point t0;
     ~ResTimerGuard() {
-      g_prof_resolve_ns += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+      const auto elapsed = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                         std::chrono::steady_clock::now() - t0)
                                         .count());
+      g_prof_resolve_ns += elapsed;
+#if defined(__ANDROID__)
+      g_frame_resolve_ns += elapsed;
+#endif
     }
   } res_timer{res_t0};
   FlushDrawLog();
@@ -2760,21 +2779,24 @@ void AfterSwap(const CallArgs& a, const uint8_t* base, bool log_next_frame) {
   {
     const bool frame_had_video = g_draw_renderer && g_draw_renderer->ConsumeVideoFrameDrawn(g_swap_draws, g_swap_resolves);
     dantes::ReportHudSceneFrame(g_swap_draws, frame_had_video && g_swap_draws <= 12u);
-    static auto s_prev_slow_check = std::chrono::steady_clock::now();
     const auto now_slow = std::chrono::steady_clock::now();
-    const float frame_ms = std::chrono::duration<float, std::milli>(now_slow - s_prev_slow_check).count();
-    s_prev_slow_check = now_slow;
+    const float frame_ms = g_slow_sample_time == std::chrono::steady_clock::time_point{} ? 0.0f :
+        std::chrono::duration<float, std::milli>(now_slow - g_slow_sample_time).count();
+    g_slow_sample_time = now_slow;
     const uint64_t post_ps = g_draw_renderer ? g_draw_renderer->TakeSlowFramePostPsHash() : 0;
     const auto pso_stats = g_draw_renderer ? g_draw_renderer->TakeFrameCompileStats()
                                            : DrawRenderer::FrameCompileStats{};
     const auto tex_stats = g_texture_cache ? g_texture_cache->TakeFrameUploadStats()
                                            : TextureCache::FrameUploadStats{};
-    if (g_frame > 120 && frame_ms > 80.0f && frame_ms < 1000.0f) {
+    if (g_frame > 120 && frame_ms > 80.0f) {
       dantes::NoteSlowFrame(g_frame, frame_ms, g_swap_draws, g_swap_resolves, post_ps,
                             pso_stats.pso_created, float(pso_stats.pso_us) * 0.001f,
                             tex_stats.tex_created + tex_stats.tex_updated,
-                            float(tex_stats.tex_us) * 0.001f);
+                            float(tex_stats.tex_us) * 0.001f, float(g_frame_resolve_ns) * 1e-6f,
+                            g_previous_present_ms);
     }
+    g_frame_resolve_ns = 0;
+    g_previous_present_ms = 0;
   }
 #endif
   g_swap_draws = g_swap_resolves = g_swap_dest_info_missing = g_swap_new_targets = 0;
@@ -2831,8 +2853,12 @@ void AfterSwap(const CallArgs& a, const uint8_t* base, bool log_next_frame) {
   // boosted instead of throttling to idle clocks during combat!
   dantes::NotifyNativeFramePresented();
 #endif
+  const auto present_end = std::chrono::steady_clock::now();
+#if defined(__ANDROID__)
+  g_previous_present_ms = std::chrono::duration<float, std::milli>(present_end - g_slow_sample_time).count();
+#endif
   g_prof_swap_ns += uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
-                                 std::chrono::steady_clock::now() - swap_t0)
+                                 present_end - swap_t0)
                                  .count());
   {
     std::lock_guard present_lock(g_present_mutex);

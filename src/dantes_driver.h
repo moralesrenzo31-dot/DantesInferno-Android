@@ -6,6 +6,7 @@ namespace dantes::driver {
 
 struct DriverConfig {
   bool use_turnip = false;
+  bool non_adreno = false;     // Android Mesa PanVK / RADV HAL package
   std::string driver_dir;      // Directory containing custom driver (e.g. /data/user/0/com.dantesinferno.game/files/custom_driver/)
   std::string driver_name;     // Soname of the driver (e.g. vulkan.adreno.so)
   std::string hook_lib_dir;    // Path to app's nativeLibraryDir

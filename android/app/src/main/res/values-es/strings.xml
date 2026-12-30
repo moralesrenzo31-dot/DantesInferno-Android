@@ -49,21 +49,21 @@
 
     <!-- Driver descriptions -->
     <string name="driver_desc_turnip_active">Turnip AdrenoTools (%1$s)%2$s [ACTIVO]</string>
-    <string name="driver_desc_turnip_missing">Turnip activado (Ningún driver .zip instalado)</string>
+    <string name="driver_desc_turnip_missing">Sin controlador compatible instalado</string>
     <string name="driver_desc_system">Qualcomm OEM (Driver Vulkan del Sistema)</string>
     <string name="driver_warn_a7xx_on_a6xx">\u0020⚠️ ALERTA: Driver A7xx en GPU A6xx!</string>
 
     <!-- SettingsActivity -->
     <string name="restarting_clean_process">Reiniciando app en proceso limpio...</string>
-    <string name="driver_turnip_enabled">¡Driver Turnip activado!</string>
+    <string name="driver_turnip_enabled">Controlador personalizado seleccionado</string>
     <string name="driver_system_enabled">¡Driver Vulkan del sistema activado (Estable)!</string>
     <string name="a6xx_compat_enabled">¡Modo Seguro Turnip / Adreno ACTIVADO!</string>
     <string name="a6xx_compat_disabled">Modo Seguro Turnip / Adreno desactivado.</string>
     <string name="system_driver_restored">Driver del sistema (Qualcomm OEM) restaurado.</string>
-    <string name="select_driver_zip_toast">Selecciona el archivo ZIP del driver Turnip (AdrenoTools)</string>
+    <string name="select_driver_zip_toast">Elige un ZIP de confianza para Android ARM64 (AdrenoTools).</string>
     <string name="extracting_driver_package">Extrayendo paquete del driver Turnip...</string>
-    <string name="driver_installed_success">¡Driver Turnip \'%1$s\' instalado correctamente!</string>
-    <string name="no_vulkan_lib_found">No se encontró librería Vulkan .so dentro del ZIP.</string>
+    <string name="driver_installed_success">Se instaló %1$s</string>
+    <string name="no_vulkan_lib_found">Este ZIP no contiene un controlador Vulkan compatible con tu GPU y versión de Android.</string>
     <string name="error_extracting_driver">Error al extraer el driver: %1$s</string>
     <string name="cache_cleared_toast">¡Caché de shaders limpiada!</string>
     <string name="settings_saved_toast">Ajustes guardados. Reinicia el juego para aplicar todos los cambios.</string>
@@ -93,6 +93,7 @@
     <string-array name="aspect_ratio_options">
         <item>Pantalla Completa (Ultrawide Hor+)</item>
         <item>Original 16:9</item>
+        <item>4:3 · Ver+ (beta)</item>
     </string-array>
     <string-array name="fps_opacity_options">
         <item>90% (Predeterminado)</item>
@@ -200,10 +201,10 @@
     <string name="label_game_language">Idioma del Juego:</string>
     <string name="desc_game_language">Define el idioma Xbox 360 dentro del juego. Los parches de traducción PT-BR (como Tokyo Games / XEX Brasil RGH) usan la ranura EN o ES y se detectan automáticamente (Base 1.0 y TU2 soportados).</string>
     <string name="label_aspect_ratio">Proporción de Pantalla:</string>
-    <string name="desc_aspect_ratio">Pantalla Completa usa parches Hor+ sin estirar; 16:9 conserva el formato original.</string>
+    <string name="desc_aspect_ratio">Ver+ muestra más por arriba y por abajo en pantallas 4:3 con Nativo. Xenos conserva 16:9.</string>
     <string name="section_gpu_driver">DRIVER GRÁFICO GPU (ADRENOTOOLS)</string>
-    <string name="label_custom_turnip_driver">Driver Turnip Personalizado</string>
-    <string name="desc_custom_turnip_driver">Usa driver Mesa Turnip. Desactívalo para usar el driver Qualcomm predeterminado.</string>
+    <string name="label_custom_turnip_driver">Controlador Vulkan personalizado</string>
+    <string name="desc_custom_turnip_driver">Turnip para Adreno. PanVK para Mali y RADV para Xclipse son experimentales. Desactívalo para volver al sistema.</string>
     <string name="label_turbo_mode">Modo Turbo (GPU Boost)</string>
     <string name="desc_turbo_mode">Solicita frecuencias máximas a la GPU Adreno.</string>
     <string name="label_a6xx_compat">Modo Seguro Turnip / Adreno (noubwc, nolrz)</string>
