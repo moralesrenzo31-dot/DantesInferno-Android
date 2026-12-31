@@ -56,9 +56,11 @@ void CountNativeBlit() noexcept;
 void CountNativePresentFailure() noexcept;
 void NoteSlowFrame(uint64_t frame, float ms, uint32_t draws, uint32_t resolves,
                    uint64_t post_ps, uint32_t pso_new, float pso_ms,
-                   uint32_t tex_new, float tex_ms, float resolve_ms, float previous_present_ms) noexcept;
+                   uint32_t tex_new, float tex_ms, float resolve_ms, float previous_present_ms,
+                   float acquire_ms, float submit_ms) noexcept;
 void WriteBootDiagnosticLine(const std::string& line);
-void ReportHudSceneFrame(uint32_t draws, bool fullscreen_video) noexcept;
+void ReportHudSceneFrame(uint32_t draws, bool fullscreen_video, uint32_t resolves) noexcept;
+bool AndroidDetachPending() noexcept;
 }  // namespace dantes
 #endif
 
@@ -625,7 +627,8 @@ RenderTarget* GetRenderTarget(const SurfaceDesc& s) {
 
 // `scale` is the scale of the render target being resolved.
 ResolveTarget* GetResolveTarget(uint32_t address, uint32_t width, uint32_t height,
-                                uint32_t guest_format, uint32_t slice, Scale scale) {
+                                uint32_t guest_format, uint32_t slice, Scale scale,
+                                bool full_color_copy) {
   ResolveTargetKey key{address, width, height, guest_format, slice};
   ResolveTarget& t = g_resolve_targets[key];
   if (t.texture && t.scale == scale) return &t;
@@ -652,7 +655,10 @@ ResolveTarget* GetResolveTarget(uint32_t address, uint32_t width, uint32_t heigh
     g_resolve_targets.erase(key);
     return nullptr;
   }
-  ClearNewTexture(t.texture, false);
+  // A complete same-format copy initializes every texel. Avoid one extra
+  // render pass and transition on tile GPUs. Partial and depth copies still
+  // require the zero fill, as do fallback format conversions.
+  if (!full_color_copy) ClearNewTexture(t.texture, false);
   ++g_swap_new_targets;
   t.width = width;
   t.height = height;
@@ -1021,6 +1027,7 @@ uint64_t g_prof_state_ns = 0, g_prof_shader_ns = 0, g_prof_resolve_ns = 0, g_pro
 std::chrono::steady_clock::time_point g_slow_sample_time{};
 uint64_t g_frame_resolve_ns = 0;
 float g_previous_present_ms = 0;
+float g_previous_acquire_ms = 0, g_previous_submit_ms = 0;
 #endif
 
 // Small resolves and resolves into 3D textures are written back to guest
@@ -2285,8 +2292,15 @@ void AfterResolve(const CallArgs& a, const uint8_t* base, uint8_t clear_stencil)
       volume_depth = dest_fetch.size_3d.depth + 1;
       slice = std::min(a.r[6], volume_depth - 1);
     }
+    bool full_color_copy = false;
+#if defined(__ANDROID__)
+    full_color_copy = !from_depth && !volume_depth && dst_x == 0 && dst_y == 0 &&
+        x1 == 0 && y1 == 0 && x2 >= width && y2 >= height &&
+        rt->width >= width && rt->height >= height &&
+        ResolveTargetFormat(guest_format) == rt->format;
+#endif
     ResolveTarget* t = GetResolveTarget(address, width, height, guest_format,
-                                        volume_depth ? slice + 1 : 0, rt->scale);
+                                        volume_depth ? slice + 1 : 0, rt->scale, full_color_copy);
     if (t) {
       t->volume_depth = volume_depth;
       t->slice = slice;
@@ -2768,6 +2782,7 @@ void AfterSwap(const CallArgs& a, const uint8_t* base, bool log_next_frame) {
     }
   }
 #endif
+  float flat_scale = 1.0f;
   if (g_button_glyphs && g_glyph_style_source) {
     GlyphStyle style = g_glyph_style_source();
     if (style == GlyphStyle::kKeyboard && g_glyph_bindings_source) {
@@ -2777,8 +2792,9 @@ void AfterSwap(const CallArgs& a, const uint8_t* base, bool log_next_frame) {
   }
 #if defined(__ANDROID__)
   {
+    if (g_draw_renderer) flat_scale = g_draw_renderer->ConsumeFlatScale();
     const bool frame_had_video = g_draw_renderer && g_draw_renderer->ConsumeVideoFrameDrawn(g_swap_draws, g_swap_resolves);
-    dantes::ReportHudSceneFrame(g_swap_draws, frame_had_video && g_swap_draws <= 12u);
+    dantes::ReportHudSceneFrame(g_swap_draws, frame_had_video && g_swap_draws <= 12u, g_swap_resolves);
     const auto now_slow = std::chrono::steady_clock::now();
     const float frame_ms = g_slow_sample_time == std::chrono::steady_clock::time_point{} ? 0.0f :
         std::chrono::duration<float, std::milli>(now_slow - g_slow_sample_time).count();
@@ -2793,10 +2809,11 @@ void AfterSwap(const CallArgs& a, const uint8_t* base, bool log_next_frame) {
                             pso_stats.pso_created, float(pso_stats.pso_us) * 0.001f,
                             tex_stats.tex_created + tex_stats.tex_updated,
                             float(tex_stats.tex_us) * 0.001f, float(g_frame_resolve_ns) * 1e-6f,
-                            g_previous_present_ms);
+                            g_previous_present_ms, g_previous_acquire_ms, g_previous_submit_ms);
     }
     g_frame_resolve_ns = 0;
     g_previous_present_ms = 0;
+    g_previous_acquire_ms = g_previous_submit_ms = 0;
   }
 #endif
   g_swap_draws = g_swap_resolves = g_swap_dest_info_missing = g_swap_new_targets = 0;
@@ -2820,7 +2837,11 @@ void AfterSwap(const CallArgs& a, const uint8_t* base, bool log_next_frame) {
     REXLOG_INFO("NATIVE-DRAW draws_without_shaders={} unparsed={}", g_draws_without_shaders,
                 g_draws_unparsed);
   }
-  if (!g_device->IsSurfaceReady() || !g_device->UpdateWindowSize()) {  // minimized or detached
+  if (
+#if defined(__ANDROID__)
+      dantes::AndroidDetachPending() ||
+#endif
+      !g_device->IsSurfaceReady() || !g_device->UpdateWindowSize()) {  // minimized or detached
 #if defined(__ANDROID__)
     g_pace = {};
 #endif
@@ -2831,9 +2852,11 @@ void AfterSwap(const CallArgs& a, const uint8_t* base, bool log_next_frame) {
   if (debug_view) {
     g_device->PresentTexture(debug_view, 0);
   } else if (front_view) {
-    const bool presented = g_device->PresentTexture(front_view, 0);
+    const bool presented = g_device->PresentTexture(front_view, 0, flat_scale);
 #if defined(__ANDROID__)
     if (presented) {
+      g_previous_acquire_ms = g_device->AcquireMs();
+      g_previous_submit_ms = g_device->SubmitMs();
       dantes::CountNativeBlit();
       RecordNativePresent(uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
           std::chrono::steady_clock::now().time_since_epoch()).count()));

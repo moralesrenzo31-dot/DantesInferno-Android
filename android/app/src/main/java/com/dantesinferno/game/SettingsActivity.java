@@ -144,6 +144,7 @@ public class SettingsActivity extends AppCompatActivity {
         tabsGroup.setOnCheckedChangeListener((group, checkedId) -> {
             activeTabId = checkedId;
             rebuildActiveTab();
+            if (checkedId == R.id.tab_storage) scanFilesMetadataAsync();
             if (settingsScroll != null) settingsScroll.scrollTo(0, 0);
         });
 
@@ -156,7 +157,6 @@ public class SettingsActivity extends AppCompatActivity {
             initialTab = R.id.tab_display;
         }
         refreshHeaderPill();
-        scanFilesMetadataAsync();
         tabsGroup.check(initialTab);
     }
 
@@ -225,7 +225,7 @@ public class SettingsActivity extends AppCompatActivity {
         } else if (activeTabId == R.id.tab_controls) {
             buildControlsTab();
         } else if (activeTabId == R.id.tab_storage) {
-            scanFilesMetadataAsync();
+            // Rebuilding after a scan must not schedule another scan.
             buildFilesTab();
         } else if (activeTabId == R.id.tab_advanced) {
             buildAdvancedTab();
@@ -799,12 +799,32 @@ public class SettingsActivity extends AppCompatActivity {
             final String edition = (xex != null && xex.useTu2Engine()) ? "TU2" : "Base 1.0";
             runOnUiThread(() -> {
                 if (token != scanToken || isFinishing() || isDestroyed()) return;
+                if (cacheStr.equals(cachedCacheSizeText) && dlcStr.equals(cachedDlcBadgeText)
+                        && edition.equals(cachedEditionBadge) && hasPatch == cachedHasRemovablePatch) return;
                 cachedCacheSizeText = cacheStr;
                 cachedDlcBadgeText = dlcStr;
                 cachedEditionBadge = edition;
                 cachedHasRemovablePatch = hasPatch;
                 if (activeTabId == R.id.tab_storage) {
+                    // The optional Disable TU2 row can change the indices. Match by label.
+                    String selected = null;
+                    boolean focused = false;
+                    if (selectedRowView != null) {
+                        TextView label = selectedRowView.findViewById(R.id.tv_opt_label);
+                        selected = label.getText().toString();
+                        focused = selectedRowView.hasFocus();
+                    }
                     rebuildActiveTab();
+                    if (selected != null) {
+                        for (View row : currentRows) {
+                            TextView label = row.findViewById(R.id.tv_opt_label);
+                            if (selected.contentEquals(label.getText())) {
+                                selectRow(row, (String) row.getTag());
+                                if (focused) row.requestFocus();
+                                break;
+                            }
+                        }
+                    }
                 }
             });
         }, "SettingsFilesScan").start();

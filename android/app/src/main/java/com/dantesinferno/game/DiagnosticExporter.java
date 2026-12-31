@@ -42,7 +42,7 @@ final class DiagnosticExporter {
     static String buildSanitizedReport(Context context) {
         StringBuilder sb = new StringBuilder(4096);
         String versionName = "1.0.31";
-        long versionCode = 35L;
+        long versionCode = 36L;
         try {
             PackageInfo pi = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
             if (pi != null) {

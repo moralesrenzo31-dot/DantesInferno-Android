@@ -37,7 +37,7 @@ class VulkanDevice {
   void SetDisplayAspect(double aspect, bool letterbox);
 
   // Blits a shader-resource view to the swapchain (letterboxed) and presents.
-  bool PresentTexture(Diligent::ITextureView* srv, uint32_t sync_interval = 1);
+  bool PresentTexture(Diligent::ITextureView* srv, uint32_t sync_interval = 1, float flat_scale = 1.0f);
 
   // One triangle covering the target, shaded by `pixel_source` (GLSL) into a
   // single render target, no depth; resources default to dynamic. The
@@ -65,6 +65,11 @@ class VulkanDevice {
   void SuspendSurface();
   bool ResumeSurface();
   bool IsSurfaceReady() const;
+#if defined(__ANDROID__)
+  // CPU wall times, read only on the render thread immediately after the blit.
+  float AcquireMs() const;
+  float SubmitMs() const;
+#endif
   uint32_t PresentFailureCount() const;
 
   // Resizes the swap chain to the window; false while the window is minimized.

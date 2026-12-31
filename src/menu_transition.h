@@ -53,6 +53,12 @@ SmokeSample SampleSmoke(Pixel pixel) noexcept {
   return {signature, matches, backdrop};
 }
 
+// In-engine cutscenes can submit few meshes but many off-screen passes.
+// Keep standalone menu planes and full-screen movies out of this path.
+inline constexpr bool IsMultipassScene(uint32_t draws, uint32_t resolves) noexcept {
+  return draws >= 24 && resolves >= 12;
+}
+
 // The EARS movie decoder and renderer run asynchronously. The same backdrop
 // can recur on alternating buffers and need not be submitted on every swap.
 // Remember content, never guest addresses. A moving background requires
@@ -102,7 +108,8 @@ class SmokeGuard {
 
   Event finish(uint32_t draws, uint32_t resolves, uint32_t player) noexcept {
     if (movie_ != player || epoch_ != session.load(std::memory_order_relaxed)) reset(player);
-    const bool scene = (draws >= 80 && resolves >= 5) || draws >= 180;
+    const bool scene = (draws >= 80 && resolves >= 5) || draws >= 180 ||
+                       IsMultipassScene(draws, resolves);
     const bool split = !scene && draws < 40 && resolves <= 7 && backdrop_ &&
                        pending_count_ == 1 && (scene_bits_ & 1u);
     scene_bits_ = ((scene_bits_ << 1) | unsigned(scene)) & 0xffu;
@@ -140,12 +147,17 @@ class SmokeGuard {
         }
       }
     }
+    // Leave the reporting state after four clean swaps. Keep the signature
+    // history for alternating buffers. This state never gates controller input.
+    if (pending_count_) absent_ = 0;
+    else if (absent_ < 4) ++absent_;
+    const bool end_filter = !world_ || pending_count_ || absent_ == 4;
     Event event = Event::None;
     if (skipped_ && !filtering_) event = Event::Filtered;
-    else if (filtering_ && !skipped_ && (!world_ || pending_count_)) event = Event::Released;
+    else if (filtering_ && !skipped_ && end_filter) event = Event::Released;
     else if (pending_count_ && !seen_) { seen_ = true; event = Event::Seen; }
     else if (scene && !reported_scene_) { reported_scene_ = true; event = Event::Scene; }
-    if (skipped_ || !world_ || pending_count_) filtering_ = skipped_;
+    if (skipped_ || end_filter) filtering_ = skipped_;
     pending_count_ = 0;
     backdrop_ = false;
     skipped_ = false;
@@ -164,7 +176,7 @@ class SmokeGuard {
     epoch_ = session.load(std::memory_order_relaxed);
     movie_ = player;
     menu_count_ = menu_cursor_ = pending_count_ = 0;
-    menu_frames_ = 0;
+    menu_frames_ = absent_ = 0;
     scene_bits_ = repeated_overlay_ = 0;
     overlay_signature_ = 0;
     backdrop_ = false;
@@ -175,7 +187,7 @@ class SmokeGuard {
   bool decisions_[kPlanes]{};
   unsigned pending_count_{}, menu_count_{}, menu_cursor_{}, world_{}, gap_{}, cursor_{};
   uint32_t movie_{}, epoch_{};
-  unsigned menu_frames_{}, world_frames_{};
+  unsigned menu_frames_{}, world_frames_{}, absent_{};
   unsigned scene_bits_{}, repeated_overlay_{};
   uint64_t overlay_signature_{};
   bool backdrop_{};

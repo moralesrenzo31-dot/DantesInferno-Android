@@ -36,6 +36,7 @@
 
 #if defined(__ANDROID__)
 #include <android/log.h>
+#include <android/native_window.h>
 namespace dantes {
 void WriteBootDiagnosticLine(const std::string& line);
 }  // namespace dantes
@@ -60,11 +61,40 @@ extern const TBuiltInResource DefaultTBuiltInResource;
 
 namespace renderer {
 
+#if defined(__ANDROID__)
+namespace {
+struct WindowRelease {
+  void operator()(ANativeWindow* window) const noexcept { ANativeWindow_release(window); }
+};
+using WindowLease = std::unique_ptr<ANativeWindow, WindowRelease>;
+
+// The SDL property is borrowed. Take a reference before unlocking the
+// property group, then call the driver without holding an SDL lock.
+WindowLease PinWindow(SDL_Window* sdl) {
+  if (!sdl) return {};
+  const auto props = SDL_GetWindowProperties(sdl);
+  if (!props || !SDL_LockProperties(props)) return {};
+  auto* window = static_cast<ANativeWindow*>(
+      SDL_GetPointerProperty(props, SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr));
+  if (window) ANativeWindow_acquire(window);
+  SDL_UnlockProperties(props);
+  WindowLease lease{window};
+  if (!window || ANativeWindow_getWidth(window) <= 0 || ANativeWindow_getHeight(window) <= 0)
+    return {};
+  return lease;
+}
+}  // namespace
+#endif
+
 struct VulkanDevice::Impl {
   Diligent::IEngineFactoryVk* factory = nullptr;
   Diligent::IRenderDevice* device = nullptr;
   Diligent::IDeviceContext* context = nullptr;
   Diligent::ISwapChain* swapchain = nullptr;
+#if defined(__ANDROID__)
+  WindowLease window;
+  float acquire_ms = 0, submit_ms = 0;
+#endif
   bool initialized = false;
 
   Diligent::IPipelineState* blit_pipeline = nullptr;
@@ -99,7 +129,7 @@ struct VulkanDevice::Impl {
     swapchain->Present(sync_interval);
   }
 
-  void SetBlitViewport() {
+  void SetBlitViewport(float flat_scale) {
     const auto& desc = swapchain->GetDesc();
     uint32_t width = desc.Width;
     uint32_t height = desc.Height;
@@ -118,6 +148,13 @@ struct VulkanDevice::Impl {
     viewport.Width = float(width);
     viewport.Height = float(height);
     Diligent::Rect scissor{int32_t(x), int32_t(y), int32_t(x + width), int32_t(y + height)};
+    // Content is already centered by DrawRenderer. Clip the final blit only,
+    // so stale gameplay or a white clear cannot leak into the bars for one frame.
+    if (flat_scale > 0.0f && flat_scale < 1.0f) {
+      const auto inset = int32_t(std::round(height * (1.0f - flat_scale) * 0.5f));
+      scissor.top += inset;
+      scissor.bottom -= inset;
+    }
     context->SetViewports(1, &viewport, desc.Width, desc.Height);
     context->SetScissorRects(1, &scissor, desc.Width, desc.Height);
     if (logged_width != desc.Width || logged_height != desc.Height ||
@@ -229,9 +266,8 @@ bool VulkanDevice::Initialize(void* hwnd, uint32_t width, uint32_t height) {
   // On Android, hwnd is the SDL_Window*; extract the underlying ANativeWindow*
   // for DiligentCore's Vulkan Android swapchain.
   auto* sdl_window = static_cast<SDL_Window*>(hwnd);
-  SDL_PropertiesID props = SDL_GetWindowProperties(sdl_window);
-  void* native_handle =
-      SDL_GetPointerProperty(props, SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr);
+  auto window = PinWindow(sdl_window);
+  void* native_handle = window.get();
   if (!native_handle) {
     REXLOG_ERROR("VulkanDevice: SDL window has no ANativeWindow pointer");
     return false;
@@ -381,6 +417,9 @@ bool VulkanDevice::Initialize(void* hwnd, uint32_t width, uint32_t height) {
     return false;
   }
 
+#if defined(__ANDROID__)
+  impl_->window = std::move(window);
+#endif
   if (!CreateBlitPipeline()) {
     Shutdown();
     return false;
@@ -604,7 +643,7 @@ bool VulkanDevice::CreateBlitPipeline() {
   return true;
 }
 
-bool VulkanDevice::PresentTexture(Diligent::ITextureView* srv, uint32_t sync_interval) {
+bool VulkanDevice::PresentTexture(Diligent::ITextureView* srv, uint32_t sync_interval, float flat_scale) {
   if (!impl_->initialized || !impl_->swapchain || impl_->surface_suspended || !impl_->blit_srb ||
       !srv) {
     return false;
@@ -623,7 +662,15 @@ bool VulkanDevice::PresentTexture(Diligent::ITextureView* srv, uint32_t sync_int
   }
   // Android acquires here, after recording off-screen draws. A lost surface
   // must not leave work accumulating or let a blit target a stale image.
+#if defined(__ANDROID__)
+  using Clock = std::chrono::steady_clock;
+  const auto acquire_start = Clock::now();
+#endif
   auto* rtv = impl_->swapchain->GetCurrentBackBufferRTV();
+#if defined(__ANDROID__)
+  impl_->acquire_ms = std::chrono::duration<float, std::milli>(Clock::now() - acquire_start).count();
+  impl_->submit_ms = 0;
+#endif
   if (!rtv) {
     impl_->context->Flush();
     impl_->context->FinishFrame();
@@ -670,14 +717,20 @@ bool VulkanDevice::PresentTexture(Diligent::ITextureView* srv, uint32_t sync_int
   const float clear_color[] = {0.0f, 0.0f, 0.0f, 1.0f};
   impl_->context->ClearRenderTarget(rtv, clear_color,
                                     Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-  impl_->SetBlitViewport();
+  impl_->SetBlitViewport(flat_scale);
   impl_->context->SetPipelineState(impl_->blit_pipeline);
   impl_->context->CommitShaderResources(impl_->blit_srb,
                                         Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
   Diligent::DrawAttribs da;
   da.NumVertices = 3;
   impl_->context->Draw(da);
+#if defined(__ANDROID__)
+  const auto submit_start = Clock::now();
+#endif
   impl_->Present(sync_interval);
+#if defined(__ANDROID__)
+  impl_->submit_ms = std::chrono::duration<float, std::milli>(Clock::now() - submit_start).count();
+#endif
   return true;
 }
 
@@ -733,6 +786,11 @@ bool VulkanDevice::IsSurfaceReady() const {
   return impl_->initialized && impl_->swapchain != nullptr && !impl_->surface_suspended;
 }
 
+#if defined(__ANDROID__)
+float VulkanDevice::AcquireMs() const { return impl_->acquire_ms; }
+float VulkanDevice::SubmitMs() const { return impl_->submit_ms; }
+#endif
+
 uint32_t VulkanDevice::PresentFailureCount() const {
   return impl_->total_present_failures;
 }
@@ -752,6 +810,7 @@ void VulkanDevice::SuspendSurface() {
     impl_->swapchain = nullptr;
   }
 #if defined(__ANDROID__)
+  impl_->window.reset();
   __android_log_print(ANDROID_LOG_INFO, "DantesNative",
                       "VulkanDevice::SuspendSurface released swapchain cleanly");
 #endif
@@ -763,9 +822,8 @@ bool VulkanDevice::ResumeSurface() {
 #if defined(__ANDROID__)
   auto* sdl_window = static_cast<SDL_Window*>(impl_->hwnd);
   if (!sdl_window) return false;
-  SDL_PropertiesID props = SDL_GetWindowProperties(sdl_window);
-  void* native_handle =
-      SDL_GetPointerProperty(props, SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr);
+  auto window = PinWindow(sdl_window);
+  void* native_handle = window.get();
   if (!native_handle) {
     __android_log_print(ANDROID_LOG_WARN, "DantesNative",
                         "VulkanDevice::ResumeSurface: no ANativeWindow yet");
@@ -781,6 +839,7 @@ bool VulkanDevice::ResumeSurface() {
     impl_->swapchain->Release();
     impl_->swapchain = nullptr;
   }
+  impl_->window.reset();
   Diligent::NativeWindow native_window(native_handle);
   Diligent::SwapChainDesc sc_desc;
   sc_desc.Width = width;
@@ -798,6 +857,7 @@ bool VulkanDevice::ResumeSurface() {
                         "VulkanDevice::ResumeSurface: CreateSwapChainVk failed");
     return false;
   }
+  impl_->window = std::move(window);
   impl_->surface_suspended = false;
   impl_->consecutive_present_failures = 0;
   const auto& actual_sc = impl_->swapchain->GetDesc();
@@ -879,6 +939,9 @@ void VulkanDevice::Shutdown() {
     impl_->swapchain->Release();
     impl_->swapchain = nullptr;
   }
+#if defined(__ANDROID__)
+  impl_->window.reset();
+#endif
   if (impl_->context) {
     impl_->context->Release();
     impl_->context = nullptr;

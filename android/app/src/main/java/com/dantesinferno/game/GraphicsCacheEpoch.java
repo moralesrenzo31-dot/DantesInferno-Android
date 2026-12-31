@@ -32,6 +32,28 @@ final class GraphicsCacheEpoch {
         final List<Path> retired = new ArrayList<>();
     }
 
+    // The portable draw list is separate from driver binaries. Recover only a
+    // known format after a clean start, in the same edition, without copying it.
+    private static void keepDrawList(Path old, Path active) {
+        try {
+            Path dir = old.resolve("dante");
+            Path list = dir.resolve("pipelines.bin");
+            if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)
+                    || !Files.notExists(dir.resolve("startup.lock"), LinkOption.NOFOLLOW_LINKS)
+                    || !Files.isRegularFile(list, LinkOption.NOFOLLOW_LINKS)
+                    || Files.size(list) <= 16 || Files.size(list) > 64L * 1024 * 1024) return;
+            byte[] header = {'D','A','N','T','E','P','S','O',1,0,0,0,0,0,0,0};
+            try (java.io.InputStream input = Files.newInputStream(list)) {
+                for (byte b : header) if (input.read() != b) return;
+            }
+            Files.createDirectory(active);
+            Path fresh = Files.createDirectory(active.resolve("dante"));
+            Files.move(list, fresh.resolve("pipelines.bin"));
+        } catch (IOException | SecurityException ignored) {
+            // Cold start remains available even if the previous list is unusable.
+        }
+    }
+
     static Result prepare(File files, File cache, int ready) {
         Result result = new Result();
         result.ready = ready & ALL;
@@ -50,6 +72,9 @@ final class GraphicsCacheEpoch {
                     Path old = active.resolveSibling(RETIRED + i + "-" + System.nanoTime());
                     if (Files.exists(old, LinkOption.NOFOLLOW_LINKS)
                             || !active.toFile().renameTo(old.toFile())) continue;
+                    if ("dante_native_cache".equals(name) || "dante_native_cache_tu2".equals(name)) {
+                        keepDrawList(old, active);
+                    }
                     result.retired.add(old);
                     result.moved++;
                 }

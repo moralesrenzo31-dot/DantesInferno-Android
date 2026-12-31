@@ -96,6 +96,7 @@ class DrawRenderer {
 
   void LogStats();
   std::string DebugSummary() const;
+  float ConsumeFlatScale() noexcept;
   bool ConsumeVideoFrameDrawn(uint32_t draws, uint32_t resolves) noexcept;
   uint64_t TakeSlowFramePostPsHash() noexcept;
 

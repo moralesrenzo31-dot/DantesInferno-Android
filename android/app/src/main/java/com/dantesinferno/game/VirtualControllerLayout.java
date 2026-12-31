@@ -179,7 +179,6 @@ public class VirtualControllerLayout extends RelativeLayout {
             } catch (Throwable ignored) {}
 
             final long now = android.os.SystemClock.uptimeMillis();
-            final long idleMs = now - mLastTouchActivityMs;
 
             // Automatically bring controls back as soon as 3D gameplay starts after a video/intro.
             if (sceneMode == 2 && mLastHudSceneMode != 2) {
@@ -190,6 +189,9 @@ public class VirtualControllerLayout extends RelativeLayout {
             }
             mLastHudSceneMode = sceneMode;
 
+            // A video may be longer than the normal inactivity timeout. Start
+            // a fresh window on return, even if this same poll just woke the HUD.
+            final long idleMs = now - mLastTouchActivityMs;
             if (!mAnyTouchActive && !mAutoHidden) {
                 final long thresholdMs = (sceneMode == 1) ? AUTO_HIDE_VIDEO_DELAY_MS : AUTO_HIDE_IDLE_DELAY_MS;
                 if (idleMs >= thresholdMs) {
@@ -653,6 +655,21 @@ public class VirtualControllerLayout extends RelativeLayout {
     public boolean dispatchTouchEvent(MotionEvent ev) {
         if (ev != null && frontMenu.handle(ev, mActivityActive && joystickRegistered
                 && !mEditMode && !mPauseOverlayOpen && hasWindowFocus())) return true;
+        // A tap may arrive after the last movie frame but before the next
+        // poll. Route that first DOWN to the actual control, without replaying
+        // input or waking a manually hidden HUD.
+        if (ev != null && ev.getActionMasked() == MotionEvent.ACTION_DOWN
+                && mLastHudSceneMode == 1 && mAutoHidden && mControlsVisible
+                && mAutoHideEnabled && mActivityActive && !mEditMode
+                && !mPauseOverlayOpen && hasWindowFocus()) {
+            try {
+                if (MainActivity.nativeGetHudSceneMode() == 2) {
+                    mLastHudSceneMode = 2;
+                    mLastTouchActivityMs = android.os.SystemClock.uptimeMillis();
+                    setAutoHidden(false);
+                }
+            } catch (UnsatisfiedLinkError ignored) {}
+        }
         final boolean wasAutoHidden = mAutoHidden;
         final boolean handled = super.dispatchTouchEvent(ev);
         if (ev != null) {

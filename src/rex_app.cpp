@@ -139,7 +139,7 @@ void RequestAndroidSurfaceReattach();
 void ProcessPendingAndroidSurfaceTransitions();
 bool IsXenosHostRenderingDisabled() noexcept;
 void NotifyNativeFramePresented() noexcept;
-void ReportHudSceneFrame(uint32_t draws, bool fullscreen_video) noexcept;
+void ReportHudSceneFrame(uint32_t draws, bool fullscreen_video, uint32_t resolves) noexcept;
 int GetHudSceneMode() noexcept;
 void InstallAndroidFaultHandler() noexcept;
 }  // namespace dantes
@@ -6579,7 +6579,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL HookedVkQueuePresentKHR(
     g_vk_presents.fetch_add(1, std::memory_order_relaxed);
     if (!dantes::IsXenosHostRenderingDisabled()) {
       const uint32_t frame_draws = g_xenos_frame_draws.exchange(0, std::memory_order_relaxed);
-      dantes::ReportHudSceneFrame(frame_draws, false);
+      dantes::ReportHudSceneFrame(frame_draws, false, 0);
     }
     AdpfOnFramePresented();
     if ((g_vk_pipeline_cache.present_count.fetch_add(1, std::memory_order_relaxed) & 63u) == 0u) {
@@ -7229,18 +7229,19 @@ struct SlowFrameSample {
   float ms;
   uint32_t draws, resolves;
   uint32_t pso_new, tex_new;
-  float pso_ms, tex_ms, resolve_ms, previous_present_ms;
+  float pso_ms, tex_ms, resolve_ms, previous_present_ms, acquire_ms, submit_ms;
 };
 static SlowFrameSample s_slow_sample{};
 static std::atomic_flag s_slow_busy = ATOMIC_FLAG_INIT;
 static uint32_t s_slow_count = 0;
 void NoteSlowFrame(uint64_t frame, float ms, uint32_t draws, uint32_t resolves,
                    uint64_t post_ps, uint32_t pso_new, float pso_ms,
-                   uint32_t tex_new, float tex_ms, float resolve_ms, float previous_present_ms) noexcept {
+                   uint32_t tex_new, float tex_ms, float resolve_ms, float previous_present_ms,
+                   float acquire_ms, float submit_ms) noexcept {
   if (s_slow_busy.test_and_set(std::memory_order_acquire)) return;
   if (!s_slow_count || ms > s_slow_sample.ms)
     s_slow_sample = {frame, post_ps, ms, draws, resolves, pso_new, tex_new, pso_ms, tex_ms,
-                     resolve_ms, previous_present_ms};
+                     resolve_ms, previous_present_ms, acquire_ms, submit_ms};
   ++s_slow_count;
   s_slow_busy.clear(std::memory_order_release);
 }
@@ -7289,12 +7290,14 @@ void LogVulkanStageProfile(uint64_t window_frames, int64_t window_ms) noexcept {
         "NATIVE-SLOW f={} ms={:.1f} draws={} resolves={} psoNew={} psoMs={:.1f} "
         "texNew={} texMs={:.1f} lowFx={} postDepthPS=0x{:016X} "
         "over80={} frames={} windowMs={} waitMaxMs={:.1f} presentMaxMs={:.1f} gpuMaxMs={:.1f} "
-        "resolveMs={:.1f} prevPresentMs={:.1f} windowFenceMs={:.1f} windowRegWaitMs={:.1f}",
+        "resolveMs={:.1f} prevPresentMs={:.1f} prevAcquireMs={:.1f} prevSubmitMs={:.1f} "
+        "windowFenceMs={:.1f} windowRegWaitMs={:.1f}",
         sample.frame, sample.ms, sample.draws, sample.resolves,
         sample.pso_new, sample.pso_ms, sample.tex_new, sample.tex_ms,
         int(rex::cvar::Query<bool>("dante_low_end_effects")), sample.post_ps, count,
         window_frames, window_ms, wait_max_ns * 1e-6, pres_max_ns * 1e-6, gpu_hw_max_ns * 1e-6,
-        sample.resolve_ms, sample.previous_present_ms, gfence_ns * 1e-6, wrm_ns * 1e-6));
+        sample.resolve_ms, sample.previous_present_ms, sample.acquire_ms, sample.submit_ms,
+        gfence_ns * 1e-6, wrm_ns * 1e-6));
   }
 
   const uint64_t raw_rps = g_vk_prof.raw_rp_count.exchange(0, std::memory_order_relaxed);
@@ -7417,13 +7420,14 @@ void NotifyNativeFramePresented() noexcept {
   AdpfOnFramePresented();
 }
 
-void ReportHudSceneFrame(uint32_t draws, bool fullscreen_video) noexcept {
+void ReportHudSceneFrame(uint32_t draws, bool fullscreen_video, uint32_t resolves) noexcept {
   // Classify rendered frames with hysteresis for Smart Auto-Hide HUD:
   //   0 = boot/unknown, 1 = intro logo / fullscreen .vp6 video cutscene, 2 = 3D gameplay.
   static std::atomic<uint32_t> s_video_streak{0};
   static std::atomic<uint32_t> s_gameplay_streak{0};
   const bool is_video_or_logo = fullscreen_video || (draws <= 8u);
-  const bool is_gameplay_3d = !fullscreen_video && (draws >= 45u);
+  const bool is_gameplay_3d = !fullscreen_video &&
+      (draws >= 45u || menu::IsMultipassScene(draws, resolves));
   if (is_video_or_logo) {
     s_gameplay_streak.store(0, std::memory_order_relaxed);
     const uint32_t v = s_video_streak.fetch_add(1, std::memory_order_relaxed) + 1u;
@@ -7469,7 +7473,17 @@ bool IsSdlUiThread() noexcept {
   return ui_tid > 0 && ui_tid == gettid();
 }
 
+bool AndroidDetachPending() noexcept {
+  return g_surface_detach_requested.load(std::memory_order_acquire);
+}
+
 void SetAndroidSurfaceAttached(bool attached) {
+  // A cold pipeline can hold the render lock for longer than Android's
+  // 300 ms detach wait. Never cancel teardown and reuse the obsolete surface.
+  if (attached && AndroidDetachPending()) {
+    g_surface_reattach_requested.store(true, std::memory_order_release);
+    return;
+  }
   rex::ui::Window* win = nullptr;
   rex::ui::Presenter* pres = nullptr;
   {
@@ -7504,6 +7518,7 @@ void SetAndroidSurfaceAttached(bool attached) {
     g_present_tracking.store(false, std::memory_order_release);
 #if defined(DANTESINFERNO_NATIVE_RENDERER)
     if (native_renderer) {
+      g_surface_detach_requested.store(true, std::memory_order_release);
       renderer::SuspendSurface();
     } else
 #endif
@@ -7577,13 +7592,14 @@ void RequestAndroidSurfaceDetachSync() {
 }
 
 void RequestAndroidSurfaceReattach() {
-  g_surface_detach_requested.store(false, std::memory_order_release);
   g_surface_reattach_requested.store(true, std::memory_order_release);
   SignalSdlMainLoop();
 }
 
 void ProcessPendingAndroidSurfaceTransitions() {
-  if (g_surface_detach_requested.exchange(false, std::memory_order_acq_rel)) {
+  // Single SDL consumer. SetAndroidSurfaceAttached clears the request only
+  // after the previous swapchain has drained, including during lock contention.
+  if (AndroidDetachPending()) {
     SetAndroidSurfaceAttached(false);
   } else if (g_surface_reattach_requested.exchange(false, std::memory_order_acq_rel)) {
     SetAndroidSurfaceAttached(true);

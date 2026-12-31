@@ -294,6 +294,7 @@ REX_HOOK_RAW(sub_8282E980) {
 // Replaces the broken r3 sub_8295BDB8 replay (which was actually the atexit
 // destructor installing the abstract ICoreAllocator _purecall vtable).
 REX_EXTERN(sub_8281CB98);
+REX_EXTERN(sub_822C3818);
 REX_EXTERN(sub_826B89A0);
 REX_EXTERN(sub_828773D0);
 
@@ -444,6 +445,8 @@ void RegisterTu2MissingFunctions(rex::runtime::FunctionDispatcher* dispatcher,
 }
 
 bool TryExecuteTu2UnresolvedThunk(uint32_t target, PPCContext& ctx, uint8_t* base) noexcept {
+  if (tu2::TryLoadCallback(target, ctx, base, GuestRangeReadable, DispatchTu2Registered,
+                           sub_826B89A0, sub_822C3818)) return true;
   if (tu2::TryStartupInitializer(target, ctx, base, GuestRangeReadable,
                                   sub_826B89A0, sub_828773D0)) {
     if (target == 0x82948C10u)

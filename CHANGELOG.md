@@ -4,6 +4,15 @@ All notable releases of the **Dante's Inferno Native Android ARM64 Port** (Launc
 
 ---
 
+## [v1.0.31 · Build 36](https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/tag/v1.0.31-build.36)
+
+- Corrected a video decoding error behind green blocks in TU2. Fixed a crash when starting or loading a game with TU2 (#4, #8, #11, #19, #23, #25).
+- Updated the smoke filter for in-game cutscenes. Touch controls now get a fresh visibility timer after a video, and the first tap can reach the button immediately (#6, #16, #26).
+- Fixed delayed and white borders in Native 4:3 Ver+ during menus and videos (#24). Fixed repeated refreshes that moved controller focus in Files (#19).
+- Improved handling of the Android display when returning to the app. Reuse valid graphics preparation lists after clean runs and skip an extra clear before complete color copies. Diagnostics now distinguish time spent waiting for an image and submitting it (#7, #12, #18, #26).
+- Tested on POCO F5 Pro in Native mode. Retests are still needed for TU2, cutscene performance and the first boss on Retroid Pocket Nova.
+- ARM64 APK · 39,778,125 bytes · SHA-256 `b2efcc626e77740ab73cacf17fdb1a5fc86463bdd703689f5467df675a738de6`
+
 ## [v1.0.31 · Build 35](https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/tag/v1.0.31-build.35)
 
 - Fixed missing startup steps for Title Update 2, both integrated and installed over Base. Reports #4, #8, #11, #19 and #22 reached the same failure during loading.

@@ -14,7 +14,7 @@
 
 <p align="center">
   <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/latest">
-    <img src="https://img.shields.io/badge/⬇️_Baixar_Último_APK-v1.0.31_build_35_(ARM64)-B92C20?style=for-the-badge" alt="Baixar APK" />
+    <img src="https://img.shields.io/badge/⬇️_Baixar_Último_APK-v1.0.31_build_36_(ARM64)-B92C20?style=for-the-badge" alt="Baixar APK" />
   </a>
   <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/new/choose">
     <img src="https://img.shields.io/badge/🧪_Enviar_Seus_FPS-GitHub-D4A762?style=for-the-badge" alt="Enviar FPS" />
@@ -64,11 +64,11 @@ Diferente de emuladores tradicionais ou JIT, a recompilação estática traduz p
 
 ---
 
-## ✨ Novidades da `v1.0.31` (`versionCode 35`)
+## ✨ Novidades da `v1.0.31` (`versionCode 36`)
 
-**[Compilação 35](https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/tag/v1.0.31-build.35)** · Instale o APK por cima da versão atual. Corrigimos falhas ao iniciar com TU2 e ao preparar os gráficos. Reduzimos o trabalho repetido ao mudar de área e adicionamos a opção 4:3 Ver+ no modo Nativo. Testamos no POCO F5 Pro em modo Nativo. Ainda precisamos de testes em outros aparelhos.
+**[Compilação 36](https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/tag/v1.0.31-build.36)** · Instale o APK por cima da versão atual. Corrigimos uma causa dos blocos verdes nos vídeos da TU2 e um erro que fechava o jogo ao iniciar ou carregar uma partida. Melhoramos o retorno dos controles após vídeos, o filtro de fumaça, a navegação com controle em Arquivos e as bordas no modo Nativo 4:3. Testamos no POCO F5 Pro em modo Nativo. Conte como ficou a mesma cena no seu aparelho.
 
-- **SHA-256 do APK (`dantes_inferno_arm64.apk`):** `3004355f68dd6be519d2c21d0f5159ebc28ffe9506b6f5b45a0725cbfbb6dff1` (`39.778.517` bytes, alinhamento ELF `16 KiB` em Base e TU2, mesma assinatura v2 para atualização sem perder dados).
+- **SHA-256 do APK (`dantes_inferno_arm64.apk`):** `b2efcc626e77740ab73cacf17fdb1a5fc86463bdd703689f5467df675a738de6` (`39.778.125` bytes, alinhamento ELF `16 KiB` em Base e TU2, mesma assinatura v2 para atualização sem perder dados).
 - **Novo Launcher estilo console (4 idiomas), Meu Dispositivo, Backup Atômico de Saves e Diagnóstico Limpo:** guia de driver por GPU, autoconfiguração segura apenas em instalações novas (preservando ajustes e Turnip ao atualizar), backup/restauração `.zip` atômica com rollback em caso de erro e exportação limpa de diagnóstico (`DI31` + `sid=`).
 - **Correções TU2 (#4, #11, #17, #19) e recuperação de superfície/cache PSO (#18, #7, #12, #15, #16):** registra os thunks ausentes da TU2 (`0x82531488`, `0x82531470`, `0x825B4998..E0`), remove o replay inválido `sub_8295BDB8`, aceita STFS e `.zip` no instalador TU2, adiciona **Desativar patch TU2 (voltar para Base 1.0)** protegendo saves/DLCs, corrige reanexação da superfície Vulkan no Android 14 e preserva o `VkPipelineCache` no driver do sistema. Verificado no POCO F5 Pro; dispositivos externos seguem pendentes de confirmação.
 

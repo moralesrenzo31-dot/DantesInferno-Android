@@ -75,6 +75,116 @@ inline int16_t SignExtend16(uint32_t insn) noexcept {
   return static_cast<int16_t>(insn & 0xFFFFu);
 }
 
+// These eight TU2-only indirect entries were absent from the generated map.
+// Compare against the loaded revision before handling them. Never guess a
+// return value for a different entry or advance a stream on a rejected call.
+template <typename Access, typename Dispatch, typename Store, typename Submit>
+inline bool TryLoadCallback(uint32_t pc, PPCContext& ctx, uint8_t* base, Access&& access,
+                            Dispatch&& dispatch, Store&& store, Submit&& submit) noexcept {
+  if (!base) return false;
+  auto read = [&](uint32_t p) { return guest::Load32(base, p); };
+  auto matches = [&](uint32_t a, uint32_t b, uint32_t c, uint32_t d) {
+    return access(pc, 16, false) && read(pc) == a && read(pc + 4) == b &&
+           read(pc + 8) == c && read(pc + 12) == d;
+  };
+  auto range = [&](uint32_t p, uint32_t off, uint32_t size, bool write = false) {
+    return p && uint64_t(p) + off + size <= 0x100000000ull &&
+           access(p + off, size, write);
+  };
+  const uint32_t arg = ctx.r3.u32, out = ctx.r4.u32;
+  switch (pc) {
+    case 0x8294BCC0u:
+    case 0x8294BCD8u:
+    case 0x8294BCF0u: {
+      const uint32_t src = pc == 0x8294BCC0u ? 0xAE30u : pc == 0x8294BCD8u ? 0xAE64u : 0xB1E0u;
+      const uint32_t dst = pc == 0x8294BCC0u ? 0x38E4u : pc == 0x8294BCD8u ? 0x38F4u : 0x38ECu;
+      uint32_t tail = 0;
+      if (!matches(0x3D608206u, 0x3D4082B9u, 0x388B0000u | src, 0x386A0000u | dst) ||
+          !access(pc + 16, 8, false) || read(pc + 16) != 0x38A00002u ||
+          !DecodeUnconditionalBranch(pc + 20, read(pc + 20), tail) || tail != 0x826B89A0u ||
+          !access(0x82050000u + src, 8, false) || !access(0x82B90000u + dst, 8, true)) return false;
+      ctx.r11.s64 = static_cast<int32_t>(0x82060000u);
+      ctx.r10.s64 = static_cast<int32_t>(0x82B90000u);
+      ctx.r4.s64 = ctx.r11.s64 + SignExtend16(src);
+      ctx.r3.s64 = ctx.r10.s64 + dst;
+      ctx.r5.s64 = 2;
+      store(ctx, base);
+      return true;
+    }
+    case 0x822C6088u: {
+      if (!matches(0x80830010u, 0x38C00020u, 0x38A40200u, 0x4BFFD784u) ||
+          !range(arg, 16, 4)) return false;
+      const uint32_t data = read(arg + 16);
+      // 32 interleaved copies: 512 bytes of vertices + 128 bytes of attributes.
+      if (!range(arg, 92, 4) || !range(data, 0, 640) ||
+          !range(read(arg + 92), 0, 640, true)) return false;
+      ctx.r4.u64 = data;
+      ctx.r5.u64 = data + 512u;
+      ctx.r6.u64 = 32;
+      submit(ctx, base);
+      return true;
+    }
+    case 0x824EBAC0u: {
+      if (!matches(0x2B040000u, 0x419A0014u, 0x3D600005u, 0x616B2E4Cu) ||
+          !range(arg, 0x52E34, 4) ||
+          (out && (!range(arg, 0x52E4C, 4) || !range(out, 0, 4, true)))) return false;
+      if (out) guest::Store32(base, out, read(arg + 0x52E4C));
+      ctx.r11.s64 = static_cast<int64_t>(read(arg + 0x52E34)) - 1;
+      ctx.r10.s64 = ctx.r11.s64 - 1;
+      ctx.r3.u64 = ctx.r11.u32 != 0;
+      return true;
+    }
+    case 0x8254AF40u: {
+      if (!matches(0x81630014u, 0x2B0B0000u, 0x4D9A0020u, 0x7D6903A6u) ||
+          !range(arg, 20, 4)) return false;
+      const uint32_t fn = read(arg + 20);
+      if (!fn) { ctx.r11.u64 = 0; return true; }
+      if (!IsTu2CodeAddress(fn) || fn == pc) return false;
+      const auto saved = ctx.r11;
+      ctx.r11.u64 = fn;
+      if (dispatch(fn, ctx, base)) return true;
+      ctx.r11 = saved;
+      return false;
+    }
+    case 0x82837010u: {
+      if (!matches(0x81630048u, 0x386B0040u, 0x816B0040u, 0x816B0014u) ||
+          !range(arg, 72, 4)) return false;
+      const uint32_t owner = read(arg + 72);
+      if (!range(owner, 64, 4)) return false;
+      const uint32_t table = read(owner + 64);
+      if (!range(table, 20, 4)) return false;
+      const uint32_t fn = read(table + 20);
+      if (!IsTu2CodeAddress(fn) || fn == pc) return false;
+      const auto saved3 = ctx.r3, saved11 = ctx.r11;
+      ctx.r3.u64 = owner + 64;
+      ctx.r11.u64 = fn;
+      if (dispatch(fn, ctx, base)) return true;
+      ctx.r3 = saved3;
+      ctx.r11 = saved11;
+      return false;
+    }
+    case 0x82544D18u: {
+      if (!matches(0x81630018u, 0x7C691B78u, 0x7C882378u, 0x394B0004u) ||
+          !range(arg, 24, 4, true) || !range(out, 0, 4)) return false;
+      const uint32_t cursor = read(arg + 24), fn = read(out);
+      if (!range(cursor, 0, 6) || cursor > 0xFFFFFFF6u || !IsTu2CodeAddress(fn) ||
+          fn == pc) return false;
+      const auto saved3 = ctx.r3, saved4 = ctx.r4, saved11 = ctx.r11;
+      ctx.r3.u64 = read(cursor);
+      ctx.r4.u64 = guest::Load16(base, cursor + 4);
+      ctx.r11.u64 = fn;
+      guest::Store32(base, arg + 24, (cursor + 9u) & ~3u);
+      if (dispatch(fn, ctx, base)) return true;
+      guest::Store32(base, arg + 24, cursor);
+      ctx.r3 = saved3;
+      ctx.r4 = saved4;
+      ctx.r11 = saved11;
+      return false;
+    }
+    default: return false;
+  }
+}
+
 // TU2 startup runs a table of indirect initializers. The generated mapping
 // jumps from 82948730 to 82948C28. Only accept the 51 aligned descriptor
 // constructors and the final zero-initializer from this gap. Decode the live

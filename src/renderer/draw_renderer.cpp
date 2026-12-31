@@ -454,6 +454,8 @@ struct DrawRenderer::Impl {
   bool cached_ui_16_9 = false;
 #if defined(__ANDROID__)
   float flat_content_scale = 1.0f;
+  bool has_centered_layer = false;
+  bool has_world_geometry = false;
 #endif
   bool cached_present_letterbox = false;
   bool cached_low_end_effects = false;
@@ -2101,6 +2103,11 @@ bool DrawRenderer::DrawUnchecked(const rg::RegisterFile& regs, const TranslatedS
   const bool vertical_flat = m.flat_content_scale < 1.0f && targets.width == 1280 &&
       targets.height == 720 && (is_ui_vs || (video_planes >= 3 && video_luma));
   const float vertical_scale = m.flat_content_scale;
+  if (vertical_scale < 1.0f) {
+    m.has_centered_layer |= vertical_flat;
+    // HUD draws during gameplay must never crop the world above or below them.
+    m.has_world_geometry |= !vertical_flat && key.depth_enable && key.depth_write;
+  }
 #else
   constexpr bool vertical_flat = false;
   constexpr float vertical_scale = 1.0f;
@@ -2249,6 +2256,17 @@ void DrawRenderer::LogStats() {
       impl_->draws, impl_->pipelines.size(), impl_->pipeline_failures, impl_->skipped_other,
       impl_->skipped_targets, impl_->skipped_viewport, impl_->skipped_scissor,
       impl_->skipped_pipeline, impl_->uploaded_bytes / 1024);
+}
+
+float DrawRenderer::ConsumeFlatScale() noexcept {
+#if defined(__ANDROID__)
+  const float scale = impl_->has_centered_layer && !impl_->has_world_geometry
+                          ? impl_->flat_content_scale : 1.0f;
+  impl_->has_centered_layer = impl_->has_world_geometry = false;
+  return scale;
+#else
+  return 1.0f;
+#endif
 }
 
 bool DrawRenderer::ConsumeVideoFrameDrawn(uint32_t draws, uint32_t resolves) noexcept {

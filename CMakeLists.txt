@@ -238,6 +238,26 @@ extern const size_t kGlyphIconFileCount = 0;
         include("${CMAKE_CURRENT_SOURCE_DIR}/generated/tu2/sources.cmake")
         set(TU2_GENERATED_SOURCES ${GENERATED_SOURCES})
 
+        # Fix only affected TU2 units in the build tree. Keep SDK output and Base intact.
+        find_package(Python3 REQUIRED COMPONENTS Interpreter)
+        set(tu2_fix_script "${CMAKE_CURRENT_SOURCE_DIR}/tools/android_tu2_fixes.py")
+        set(tu2_fixed "${CMAKE_CURRENT_BINARY_DIR}/tu2_fixed")
+        set(tu2_source "${CMAKE_CURRENT_SOURCE_DIR}/generated/tu2")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+            "${tu2_fix_script}" ${TU2_GENERATED_SOURCES})
+        execute_process(COMMAND "${Python3_EXECUTABLE}" "${tu2_fix_script}"
+                        "${tu2_source}" "${tu2_fixed}"
+                        OUTPUT_VARIABLE fixed_units OUTPUT_STRIP_TRAILING_WHITESPACE
+                        COMMAND_ERROR_IS_FATAL ANY)
+        foreach(unit IN LISTS fixed_units)
+            list(FIND TU2_GENERATED_SOURCES "${tu2_source}/${unit}" idx)
+            if(idx LESS 0)
+                message(FATAL_ERROR "Unexpected TU2 source: ${unit}")
+            endif()
+            list(REMOVE_AT TU2_GENERATED_SOURCES ${idx})
+            list(INSERT TU2_GENERATED_SOURCES ${idx} "${tu2_fixed}/${unit}")
+        endforeach()
+
         add_library(dantes_inferno_tu2_recomp OBJECT ${TU2_GENERATED_SOURCES})
         target_compile_definitions(dantes_inferno_tu2_recomp PRIVATE
             REXGLUE_BUILD_CONFIG="Release"

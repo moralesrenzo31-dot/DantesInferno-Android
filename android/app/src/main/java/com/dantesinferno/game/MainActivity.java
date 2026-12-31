@@ -451,10 +451,13 @@ public class MainActivity extends SDLActivity {
     }
 
     private static final String XENOS_PENDING = "pending_system_xenos_30";
+    private int installedBuildCode;
     private String cacheStatus = "session";
     private void prepareGraphicsCaches() {
         try {
-            final long updated = getPackageManager().getPackageInfo(getPackageName(), 0).lastUpdateTime;
+            android.content.pm.PackageInfo packageInfo = getPackageManager().getPackageInfo(getPackageName(), 0);
+            installedBuildCode = packageInfo.versionCode;
+            final long updated = packageInfo.lastUpdateTime;
             if (updated <= 0) return;
             // Handles replacement APKs with the same versionCode as well as OS updates.
             final String epoch = updated + "/" + Build.FINGERPRINT;
@@ -581,7 +584,8 @@ public class MainActivity extends SDLActivity {
             String probe = System.getenv("DANTES_XEX_PROBE");
             android.system.Os.setenv("DANTES_XEX_PROBE", (probe == null ? engine : probe)
                     + " sid=" + (mSessionId != null ? mSessionId : "00000000")
-                    + " build=v1.0.31 gpuCache=" + cacheStatus
+                    + " build=v1.0.31 code=" + installedBuildCode
+                    + " gpuCache=" + cacheStatus
                     + " reqMode=" + RendererSession.modeCode(rendererSession.requestedMode)
                     + " planned=" + (nativeMode ? "dante" : "xenos")
                     + " requested=" + (custom ? "custom" : "system")
