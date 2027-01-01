@@ -186,6 +186,66 @@ REX_HOOK_RAW(sub_8243FF98) {
   ctx.r3.u64 = 0;
 }
 
+// Damaged audio stream block guard (upstream hells-gate-recomp v0.8.9-beta audio_hooks.cpp)
+REX_EXTERN(__imp__sub_82460DB0);
+REX_HOOK_RAW(sub_82460DB0) {
+  const uint32_t channel = ctx.r3.u32;
+  const uint32_t block = ctx.r6.u32;
+  if (GuestRangeReadable(block, 8u)) {
+    const uint32_t size = guest::Load32(base, block) >> 2;
+    if (size >= 4u && GuestRangeReadable(block, size)) {
+      __imp__sub_82460DB0(ctx, base);
+      return;
+    }
+  }
+  static std::atomic<uint32_t> count{0};
+  const uint32_t n = ++count;
+  if (n <= 20) {
+    REXLOG_WARN("AUDIO(TU2): stream block {:08X} is damaged (channel {} of {:08X}), skipped ({})",
+                block, ctx.r4.u32, ctx.r5.u32, n);
+  }
+#if defined(__ANDROID__)
+  if (n == 1u) {
+    char buf[160];
+    std::snprintf(buf, sizeof(buf),
+                  "AUDIO(TU2): skipped damaged stream block=0x%08X ch=%u owner=0x%08X",
+                  block, ctx.r4.u32, ctx.r5.u32);
+    dantes::WriteBootDiagnosticLine(buf);
+  }
+#endif
+  if (GuestRangeReadable(channel, 24u, true)) {
+    guest::Store32(base, channel + 4u, block);
+    guest::Store32(base, channel + 8u, 0u);
+    guest::Store32(base, channel + 20u, 0u);
+  }
+  ctx.r3.u64 = 0;
+}
+
+// Menu null-selection guard (upstream hells-gate-recomp v0.8.9-beta menu_hooks.cpp)
+REX_EXTERN(__imp__sub_822FC898);
+REX_HOOK_RAW(sub_822FC898) {
+  if (ctx.r3.u32 != 0 && GuestRangeReadable(ctx.r3.u32 + 16u, 4u) &&
+      guest::Load32(base, ctx.r3.u32 + 16u) != 0) {
+    __imp__sub_822FC898(ctx, base);
+    return;
+  }
+  static std::atomic<uint32_t> count{0};
+  const uint32_t n = ++count;
+  if (n <= 20) {
+    REXLOG_WARN("MENU(TU2): no entry selected (lr {:08X}), default value used ({} so far)",
+                uint32_t(ctx.lr), n);
+  }
+#if defined(__ANDROID__)
+  if (n == 1u) {
+    char buf[144];
+    std::snprintf(buf, sizeof(buf), "MENU(TU2): guarded null entry selection lr=0x%08X",
+                  uint32_t(ctx.lr));
+    dantes::WriteBootDiagnosticLine(buf);
+  }
+#endif
+  ctx.r3.u64 = 4;
+}
+
 // Asset lookup readability guard (upstream hells-gate-recomp asset_hooks.cpp)
 REX_HOOK_RAW(sub_825BA100) {
   const uint32_t manager = ctx.r3.u32;

@@ -462,10 +462,7 @@ struct DrawRenderer::Impl {
   bool cached_ui_16_9 = false;
 #if defined(__ANDROID__)
   float flat_content_scale = 1.0f;
-  bool has_centered_layer = false;
-  bool has_world_geometry = false;
-  uint32_t world_depth_draws = 0;
-  unsigned flat_transition = 0;
+  dantes::vertical::FlatMaskState flat_mask{};
 #endif
   bool cached_present_letterbox = false;
   bool cached_low_end_effects = false;
@@ -2114,13 +2111,20 @@ bool DrawRenderer::DrawUnchecked(const rg::RegisterFile& regs, const TranslatedS
       targets.height == 720 && (is_ui_vs || (video_planes >= 3 && video_luma));
   const float vertical_scale = m.flat_content_scale;
   if (vertical_scale < 1.0f) {
-    m.has_centered_layer |= vertical_flat;
+    m.flat_mask.has_centered_layer |= vertical_flat;
+    // Fullscreen 16:9 VP6 video (pause backdrop, front end, cutscenes) must
+    // engage the letterbox mask immediately, even on pause open/close frames
+    // where 3D world passes still overlap behind it. Suppressed stuck menu
+    // smoke already returned early in SmokeGuard::ShouldOmit above.
+    if (vertical_flat && video_planes >= 3 && video_luma && !key.depth_write) {
+      m.flat_mask.has_fullscreen_video = true;
+    }
     // HUD draws during gameplay must never crop the world above or below them.
     // Shadow and auxiliary passes can continue behind a paused 16:9 menu.
     if (!vertical_flat && !targets.shadow_map && targets.width == 1280 &&
         targets.height == 720 && key.depth_enable && key.depth_write) {
-      m.has_world_geometry = true;
-      ++m.world_depth_draws;
+      m.flat_mask.has_world_geometry = true;
+      ++m.flat_mask.world_depth_draws;
     }
   }
 #else
@@ -2275,16 +2279,7 @@ void DrawRenderer::LogStats() {
 
 float DrawRenderer::ConsumeFlatScale() noexcept {
 #if defined(__ANDROID__)
-  // Carry the mask for at most two mixed swaps on a fade, and only after
-  // a flat frame. A world-only frame or regular gameplay cancels it at once.
-  const bool flat = impl_->has_centered_layer && !impl_->has_world_geometry;
-  const bool fade = !flat && impl_->has_centered_layer && impl_->world_depth_draws <= 2 &&
-                    impl_->flat_transition != 0;
-  impl_->flat_transition = flat ? 2u : (fade ? impl_->flat_transition - 1u : 0u);
-  const float scale = flat || fade ? impl_->flat_content_scale : 1.0f;
-  impl_->world_depth_draws = 0;
-  impl_->has_centered_layer = impl_->has_world_geometry = false;
-  return scale;
+  return impl_->flat_mask.Consume(impl_->flat_content_scale);
 #else
   return 1.0f;
 #endif

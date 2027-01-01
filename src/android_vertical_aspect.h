@@ -1,5 +1,6 @@
 #pragma once
 #include <atomic>
+#include <cstdint>
 
 namespace dantes::vertical {
 
@@ -29,5 +30,29 @@ inline float FlatContentScale() noexcept {
   const float physical = target.load(std::memory_order_relaxed);
   return physical > 0.0f && !FullFrame() ? physical * (9.0f / 16.0f) : 1.0f;
 }
+
+// Tracks per-frame 4:3 Ver+ letterboxing state. A fullscreen 16:9 VP6 video
+// (pause backdrop, front end, cutscenes) always needs the black mask on the
+// very first and last overlapping frame even while 3D world passes still draw.
+// Gameplay HUD layers never set has_fullscreen_video and keep full 4:3 Ver+.
+struct FlatMaskState {
+  bool has_centered_layer = false;
+  bool has_world_geometry = false;
+  bool has_fullscreen_video = false;
+  uint32_t world_depth_draws = 0;
+  unsigned flat_transition = 0;
+
+  float Consume(float flat_content_scale) noexcept {
+    const bool flat =
+        has_fullscreen_video || (has_centered_layer && !has_world_geometry);
+    const bool fade = !flat && has_centered_layer && world_depth_draws <= 2u &&
+                      flat_transition != 0u;
+    flat_transition = flat ? 2u : (fade ? flat_transition - 1u : 0u);
+    const float scale = (flat || fade) ? flat_content_scale : 1.0f;
+    world_depth_draws = 0;
+    has_centered_layer = has_world_geometry = has_fullscreen_video = false;
+    return scale;
+  }
+};
 
 }  // namespace dantes::vertical

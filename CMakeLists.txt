@@ -64,6 +64,7 @@ if(ANDROID)
         src/dantes_main_android.cpp
         src/dantes_iso_installer.cpp
         src/rex_app.cpp
+        src/base_runtime_hooks.cpp
         ${GENERATED_SOURCES}
     )
 

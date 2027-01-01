@@ -70,6 +70,7 @@ REXCVAR_DEFINE_STRING(gpu_plugin, "", "GPU",
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <signal.h>
+#include <ucontext.h>
 #include <unistd.h>
 #include <android/log.h>
 #include <android/trace.h>
@@ -130,6 +131,8 @@ uint64_t SnapshotSdlMainLoopEpoch() noexcept;
 void WaitSdlMainLoopSince(uint64_t seen_epoch, int timeout_ms) noexcept;
 #if defined(DANTES_TU2_BUILD)
 bool TryExecuteTu2UnresolvedThunk(uint32_t target, PPCContext& ctx, uint8_t* base) noexcept;
+#else
+bool TryExecuteBaseUnresolvedThunk(uint32_t target, PPCContext& ctx, uint8_t* base) noexcept;
 #endif
 void SetSdlUiThreadId(pid_t tid) noexcept;
 bool IsSdlUiThread() noexcept;
@@ -861,9 +864,11 @@ static ImpPpcFn g_real_imp_ke_wait_single = nullptr;
 static ImpPpcFn g_real_imp_ke_wait_multiple = nullptr;
 static ImpPpcFn g_real_imp_nt_wait_multiple_ex = nullptr;
 static XLiveBaseDispatchSyncFn g_real_xlivebase_dispatch_sync = nullptr;
+static XLiveBaseDispatchSyncFn g_real_xgi_dispatch_sync = nullptr;
 
 static std::atomic<uint32_t> g_null_wait_guard_hits{0};
 static std::atomic<uint32_t> g_xuser_find_users_hits{0};
+static std::atomic<uint32_t> g_xsession_leave_hits{0};
 static std::atomic<bool> g_fault_handler_installed{false};
 static char g_fault_log_path[512] = {};
 
@@ -987,6 +992,28 @@ static void HookedImpNtWaitForMultipleObjectsEx(PPCContext& ctx, uint8_t* base) 
   }
 }
 
+static void LogUnhandledXamAppMessage(const char* app_name,
+                                      uint32_t message,
+                                      uint32_t buffer_length) noexcept {
+  static std::mutex mu;
+  static std::array<uint64_t, 12> seen{};
+  static size_t seen_count = 0;
+  const uint64_t key =
+      (static_cast<uint64_t>(app_name && app_name[1] == 'G' ? 1u : 0u) << 32) | message;
+  std::lock_guard<std::mutex> lock(mu);
+  for (size_t i = 0; i < seen_count; ++i) {
+    if (seen[i] == key) return;
+  }
+  if (seen_count >= seen.size()) return;
+  seen[seen_count++] = key;
+  __android_log_print(ANDROID_LOG_INFO, "DantesXLive",
+                      "%s: unhandled msg=0x%08X len=%u -> X_E_FAIL",
+                      app_name ? app_name : "XApp", message, buffer_length);
+  dantes::WriteBootDiagnosticLine(fmt::format("{}: unhandled msg=0x{:08X} len={}",
+                                              app_name ? app_name : "XApp", message,
+                                              buffer_length));
+}
+
 static uint32_t HookedXLiveBaseDispatchMessageSync(void* self,
                                                    uint32_t message,
                                                    uint32_t buffer_ptr,
@@ -1013,9 +1040,41 @@ static uint32_t HookedXLiveBaseDispatchMessageSync(void* self,
     }
     return 0u;  // X_E_SUCCESS
   }
-  return g_real_xlivebase_dispatch_sync
-             ? g_real_xlivebase_dispatch_sync(self, message, buffer_ptr, buffer_length)
-             : 0x80004005u;  // X_E_FAIL
+  const uint32_t res = g_real_xlivebase_dispatch_sync
+                           ? g_real_xlivebase_dispatch_sync(self, message, buffer_ptr, buffer_length)
+                           : 0x80004005u;  // X_E_FAIL
+  if (res == 0x80004005u) {
+    LogUnhandledXamAppMessage("XLiveBase", message, buffer_length);
+  }
+  return res;
+}
+
+static uint32_t HookedXgiAppDispatchMessageSync(void* self,
+                                                uint32_t message,
+                                                uint32_t buffer_ptr,
+                                                uint32_t buffer_length) {
+  if (message == 0x000B0013u) {
+    // XGISessionLeaveLocal / XGISessionLeaveRemote (omitted in ReXGlue v0.10.0 xgi_app.cpp,
+    // called by TU2 Trials of St. Lucia sub_828969E0 / sub_82664F40 on arena exit):
+    // mirrors XGISessionJoin (0x000B0012) and XSessionEnd (0x000B0015) by returning X_E_SUCCESS.
+    const uint32_t n = g_xsession_leave_hits.fetch_add(1, std::memory_order_relaxed) + 1u;
+    if (n <= 4u) {
+      __android_log_print(ANDROID_LOG_INFO, "DantesXLive",
+                          "Handled XGISessionLeave (0x000B0013) #%u buf=0x%08X len=%u -> X_E_SUCCESS",
+                          n, buffer_ptr, buffer_length);
+      if (n == 1u) {
+        dantes::WriteBootDiagnosticLine("XGI: handled XSessionLeave (0x000B0013) -> OK");
+      }
+    }
+    return 0u;  // X_E_SUCCESS
+  }
+  const uint32_t res = g_real_xgi_dispatch_sync
+                           ? g_real_xgi_dispatch_sync(self, message, buffer_ptr, buffer_length)
+                           : 0x80004005u;  // X_E_FAIL
+  if (res == 0x80004005u) {
+    LogUnhandledXamAppMessage("XGI", message, buffer_length);
+  }
+  return res;
 }
 
 // Installed AFTER MMIOHandler via rex::arch::ExceptionHandler::Install().
@@ -1098,6 +1157,78 @@ static bool AndroidUnhandledFaultHandler(rex::arch::Exception* ex, void* /*data*
   sigaction(SIGSEGV, &sa, nullptr);
   sigaction(SIGILL, &sa, nullptr);
   return false;
+}
+
+static void AndroidAbortSignalHandler(int sig, siginfo_t* info, void* uctx_raw) {
+  static std::atomic<int> s_abort_reports{0};
+  const int rep = s_abort_reports.fetch_add(1, std::memory_order_relaxed);
+  if (rep == 0) {
+    uint64_t pc = 0;
+    uint64_t lr = 0;
+#if defined(__aarch64__)
+    if (uctx_raw) {
+      const auto* uc = static_cast<const ucontext_t*>(uctx_raw);
+      pc = static_cast<uint64_t>(uc->uc_mcontext.pc);
+      lr = static_cast<uint64_t>(uc->uc_mcontext.regs[30]);
+    }
+#else
+    (void)uctx_raw;
+#endif
+    auto fmt_sym = [](uint64_t addr, char* out, size_t out_sz) {
+      Dl_info dl{};
+      if (addr && dladdr(reinterpret_cast<void*>(addr), &dl) && dl.dli_fname) {
+        const char* base_name = strrchr(dl.dli_fname, '/');
+        base_name = base_name ? base_name + 1 : dl.dli_fname;
+        const unsigned long long off =
+            static_cast<unsigned long long>(addr - reinterpret_cast<uintptr_t>(dl.dli_fbase));
+        snprintf(out, out_sz, "%s+0x%llx%s%s", base_name, off,
+                 dl.dli_sname ? " " : "", dl.dli_sname ? dl.dli_sname : "");
+      } else {
+        snprintf(out, out_sz, "0x%llx", static_cast<unsigned long long>(addr));
+      }
+    };
+    char pc_buf[192];
+    char lr_buf[192];
+    fmt_sym(pc, pc_buf, sizeof(pc_buf));
+    fmt_sym(lr & 0x7FFFFFFFFFULL, lr_buf, sizeof(lr_buf));
+
+    char guest_buf[256] = "guest=none";
+    if (auto* ts = rex::runtime::ThreadState::Get()) {
+      if (const auto* gctx = ts->context()) {
+        snprintf(guest_buf, sizeof(guest_buf),
+                 "guest lr=0x%08X ctr=0x%08X sp=0x%08X r3=0x%08X r4=0x%08X r31=0x%08X",
+                 static_cast<uint32_t>(gctx->lr), gctx->ctr.u32, gctx->r1.u32,
+                 gctx->r3.u32, gctx->r4.u32, gctx->r31.u32);
+      }
+    }
+    const int si_code = info ? info->si_code : 0;
+    const pid_t tid = static_cast<pid_t>(syscall(SYS_gettid));
+    __android_log_print(ANDROID_LOG_ERROR, "DantesFault",
+                        "UNHANDLED SIGABRT sig=%d si_code=%d tid=%d pc=%s lr=%s %s",
+                        sig, si_code, static_cast<int>(tid), pc_buf, lr_buf, guest_buf);
+
+    if (g_fault_log_path[0] != '\0') {
+      int fd = ::open(g_fault_log_path, O_WRONLY | O_CREAT | O_APPEND, 0644);
+      if (fd >= 0) {
+        char line[768];
+        int n = snprintf(line, sizeof(line),
+                         "UNHANDLED SIGABRT sig=%d si_code=%d tid=%d pc=%s lr=%s %s\n",
+                         sig, si_code, static_cast<int>(tid), pc_buf, lr_buf, guest_buf);
+        if (n > 0) {
+          const size_t to_write =
+              static_cast<size_t>(n) < sizeof(line) ? static_cast<size_t>(n) : sizeof(line) - 1;
+          (void)::write(fd, line, to_write);
+        }
+        ::close(fd);
+      }
+    }
+  }
+
+  struct sigaction sa{};
+  sa.sa_handler = SIG_DFL;
+  sigemptyset(&sa.sa_mask);
+  sigaction(SIGABRT, &sa, nullptr);
+  raise(SIGABRT);
 }
 
 // Dedicated 2nd Vulkan queue state for non-blocking Android BufferQueue presentation.
@@ -2134,7 +2265,9 @@ static void SafeUnresolvedGuestFunctionTrap(PPCContext& ctx, uint8_t* base) {
     return;
   }
 #else
-  (void)base;
+  if (::dantes::TryExecuteBaseUnresolvedThunk(ctx.last_indirect_target, ctx, base)) {
+    return;
+  }
 #endif
   const uint64_t hit = g_unresolved_trap_hits.fetch_add(1, std::memory_order_relaxed) + 1;
   if (hit <= 32 || (hit % 1000) == 0) {
@@ -3638,6 +3771,7 @@ struct LibraryGotSlots {
   void** got_htg_ke_wait_multiple = nullptr;
   void** got_htg_nt_wait_multiple_ex = nullptr;
   void** vtbl_xlivebase_dispatch_sync = nullptr;
+  void** vtbl_xgi_dispatch_sync = nullptr;
 };
 
 static void ScanLibraryGot(const struct dl_phdr_info* info, LibraryGotSlots& out_slots) {
@@ -3837,6 +3971,10 @@ static void ScanLibraryGot(const struct dl_phdr_info* info, LibraryGotSlots& out
                         "_ZN3rex6kernel3xam4apps12XLiveBaseApp19DispatchMessageSyncEjjj") == 0 &&
                  !out_slots.vtbl_xlivebase_dispatch_sync) {
         out_slots.vtbl_xlivebase_dispatch_sync = slot;
+      } else if (strcmp(sym_name,
+                        "_ZN3rex6kernel3xam4apps6XgiApp19DispatchMessageSyncEjjj") == 0 &&
+                 !out_slots.vtbl_xgi_dispatch_sync) {
+        out_slots.vtbl_xgi_dispatch_sync = slot;
       }
     }
   };
@@ -4090,6 +4228,12 @@ static int DlIteratePatchCallback(struct dl_phdr_info* info, size_t, void*) {
           slots.vtbl_xlivebase_dispatch_sync = cand;
         }
       }
+      if (!slots.vtbl_xgi_dispatch_sync) {
+        void** cand = reinterpret_cast<void**>(info->dlpi_addr + 0x8378b8);
+        if (*cand == reinterpret_cast<void*>(info->dlpi_addr + 0x639d58)) {
+          slots.vtbl_xgi_dispatch_sync = cand;
+        }
+      }
 
       if (!g_real_xma_context_enable) {
         g_real_xma_context_enable = reinterpret_cast<XmaContextEnableFn>(
@@ -4166,6 +4310,11 @@ static int DlIteratePatchCallback(struct dl_phdr_info* info, size_t, void*) {
                      (void*)&HookedXLiveBaseDispatchMessageSync,
                      (void**)&g_real_xlivebase_dispatch_sync);
       }
+      if (slots.vtbl_xgi_dispatch_sync) {
+        PatchGotSlot(slots.vtbl_xgi_dispatch_sync,
+                     (void*)&HookedXgiAppDispatchMessageSync,
+                     (void**)&g_real_xgi_dispatch_sync);
+      }
       if (slots.got_resolve_indirect) {
         PatchGotSlot(slots.got_resolve_indirect, (void*)&HookedResolveIndirectFunction,
                      (void**)&g_real_resolve_indirect);
@@ -4174,7 +4323,7 @@ static int DlIteratePatchCallback(struct dl_phdr_info* info, size_t, void*) {
         }
       }
       __android_log_print(ANDROID_LOG_INFO, "BionicPthreadFix",
-                          "Patched librexruntimerd.so GOT v14 (wait=%p, sleep=%p, yield=%p, qcb=%p, notify=%p/%p, sdl=%p/%p/%p/%p, pipe=%p, xma=%p[%p/%p], tq=%p/%p/%p, fuse=%p/%p/%p/%p, openf=%p, mem=%p/%p, vkdev=%p, imp=%p/%p/%p/%p, xlive=%p)",
+                          "Patched librexruntimerd.so GOT v15 (wait=%p, sleep=%p, yield=%p, qcb=%p, notify=%p/%p, sdl=%p/%p/%p/%p, pipe=%p, xma=%p[%p/%p], tq=%p/%p/%p, fuse=%p/%p/%p/%p, openf=%p, mem=%p/%p, vkdev=%p, imp=%p/%p/%p/%p, xlive=%p, xgi=%p)",
                           slots.got_wait_multiple, slots.got_alertable_sleep, slots.got_maybe_yield,
                           slots.got_queue_user_callback, slots.got_cv_notify_all, slots.got_cv_notify_one,
                           slots.got_sdl_open_audio_device_stream, slots.got_sdl_get_audio_device_format,
@@ -4189,7 +4338,7 @@ static int DlIteratePatchCallback(struct dl_phdr_info* info, size_t, void*) {
                           slots.got_vk_device_create_if_supported,
                           slots.got_htg_xget_language, slots.got_htg_ke_wait_single,
                           slots.got_htg_ke_wait_multiple, slots.got_htg_nt_wait_multiple_ex,
-                          slots.vtbl_xlivebase_dispatch_sync);
+                          slots.vtbl_xlivebase_dispatch_sync, slots.vtbl_xgi_dispatch_sync);
     } else if (is_downpour) {
       if (slots.got_pthread_create) {
         PatchGotSlot(slots.got_pthread_create, (void*)&HookedPthreadCreate, (void**)&g_real_pthread_create);
@@ -7175,8 +7324,13 @@ void InstallAndroidFaultHandler() noexcept {
                              : "/storage/emulated/0/Android/data/com.dantesinferno.game/files";
   std::snprintf(g_fault_log_path, sizeof(g_fault_log_path), "%s/logs/last_boot.log", base_dir);
   rex::arch::ExceptionHandler::Install(&AndroidUnhandledFaultHandler, nullptr);
+  struct sigaction abort_sa{};
+  abort_sa.sa_sigaction = &AndroidAbortSignalHandler;
+  sigemptyset(&abort_sa.sa_mask);
+  abort_sa.sa_flags = SA_SIGINFO | SA_RESETHAND;
+  sigaction(SIGABRT, &abort_sa, nullptr);
   __android_log_print(ANDROID_LOG_INFO, "DantesFault",
-                      "Installed Android unhandled SIGSEGV/SIGILL diagnostic handler -> %s",
+                      "Installed Android unhandled SIGSEGV/SIGILL/SIGABRT diagnostic handler -> %s",
                       g_fault_log_path);
 }
 
