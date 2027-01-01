@@ -11,6 +11,7 @@
 #include <condition_variable>
 #include <mutex>
 #include <sys/resource.h>
+namespace dantes { void WriteBootDiagnosticLine(const std::string& line); }
 #endif
 #include <system_error>
 #include <type_traits>
@@ -124,6 +125,7 @@ struct PipelineStorage::Writer {
   void Run() {
     setpriority(PRIO_PROCESS, 0, 8);
     std::vector<uint8_t> batch;
+    bool reported = false, failed = false;
     std::unique_lock lock(mutex);
     for (;;) {
       wake.wait(lock, [this] { return stopping || !queued.empty(); });
@@ -135,8 +137,20 @@ struct PipelineStorage::Writer {
       flush = false;
       wake.notify_all();
       lock.unlock();
-      std::fwrite(batch.data(), 1, batch.size(), file);
-      std::fflush(file);
+      // Never append past a short record. The next loader will retain the
+      // valid prefix. Report once from this worker, not on every render call.
+      if (!failed) {
+        const size_t written = std::fwrite(batch.data(), 1, batch.size(), file);
+        const int flushed = std::fflush(file);
+        failed = written != batch.size() || flushed != 0;
+        if (!reported || failed) {
+          try {
+            dantes::WriteBootDiagnosticLine(failed ? "Native draw list write failed" :
+                "Native draw list first batch flushed bytes=" + std::to_string(written));
+          } catch (...) {}
+          reported = true;
+        }
+      }
       batch.clear();
       lock.lock();
       writing = false;
@@ -157,6 +171,11 @@ PipelineStorage::PipelineStorage(std::filesystem::path path,
   }
   size_t shipped_shaders = shaders_.size(), shipped_pipelines = pipelines_.size();
   std::filesystem::create_directories(path_.parent_path(), ec);
+#if defined(__ANDROID__)
+  const auto prior_bytes = std::filesystem::file_size(path_, ec);
+  const bool missing = bool(ec);
+  ec.clear();
+#endif
   uint64_t valid = Load(path_);
   if (valid) {
     // Drop a damaged tail (a record cut short by a crash).
@@ -182,6 +201,11 @@ PipelineStorage::PipelineStorage(std::filesystem::path path,
     try { writer_ = std::make_unique<Writer>(file_); }
     catch (...) { /* Retain direct appends if a thread cannot be started. */ }
   }
+#endif
+#if defined(__ANDROID__)
+  dantes::WriteBootDiagnosticLine("Native draw list previous=" +
+      (missing ? std::string("absent") : std::to_string(prior_bytes)) +
+      " valid=" + std::to_string(valid) + " writable=" + (file_ ? "1" : "0"));
 #endif
   if (!file_) {
     REXLOG_WARN("PIPELINES: cannot write {}; shaders and pipelines are not recorded",

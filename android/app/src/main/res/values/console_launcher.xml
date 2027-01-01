@@ -72,6 +72,8 @@
     <string name="console_updates_offline">Offline or unreachable. Tap Check for Updates to retry.</string>
     <string name="console_updates_check_btn">CHECK FOR UPDATES</string>
     <string name="console_updates_download_btn">DOWNLOAD &amp; INSTALL UPDATE</string>
+    <string name="console_share_release">Share official link</string>
+    <string name="console_share_release_text">Dante’s Inferno for Android · Maintained by %1$s\nOfficial APK and updates · %2$s\nGame files are not included.</string>
     <string name="console_support_github_btn">OPEN GITHUB REPOSITORY</string>
     <string name="console_support_issues_btn">REPORT AN ISSUE (GITHUB)</string>
     <string name="console_support_log_fmt">Diagnostic log path:\n%1$s</string>

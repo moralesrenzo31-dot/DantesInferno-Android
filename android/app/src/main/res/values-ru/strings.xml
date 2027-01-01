@@ -246,6 +246,8 @@
     <string name="label_game_language">Язык игры:</string>
     <string name="desc_game_language">Задаёт язык Xbox 360 внутри игры. Патчи перевода PT-BR (Tokyo Games / XEX Brasil RGH) используют слот EN или ES; поддерживаются образы Base 1.0 и TU2.</string>
     <string name="label_aspect_ratio">Соотношение сторон:</string>
+    <string name="aspect_full_43">4:3 · Во весь экран</string>
+    <string name="desc_full_43">В режиме 4:3 игра, меню и ролики занимают весь экран. Изображение 16:9 станет уже. Ver+ сохраняет исходные пропорции.</string>
     <string name="desc_aspect_ratio">Ver+ увеличивает обзор по вертикали на экранах 4:3 в нативном режиме. Xenos сохраняет 16:9.</string>
     <string name="label_touch_camera_swipe">Управление камерой жестами</string>
     <string name="desc_touch_camera_swipe">Проведите пальцем по правой части экрана, чтобы повернуть камеру.</string>

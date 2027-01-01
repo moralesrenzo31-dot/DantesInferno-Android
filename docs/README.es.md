@@ -1,5 +1,7 @@
 # Dante's Inferno — Port Nativo para Android (ARM64 / Vulkan)
 
+[@moralesrenzo31-dot](https://github.com/moralesrenzo31-dot) mantiene esta versión para Android. Si la compartes, incluye el [enlace oficial al APK y a las actualizaciones](https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/latest). El APK se distribuye sin los archivos del juego.
+
 <p align="center">
   <strong>🌐 Language / Idioma / Язык:</strong><br/>
   <a href="../README.md">🇺🇸 English</a> ·
@@ -14,7 +16,7 @@
 
 <p align="center">
   <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/latest">
-    <img src="https://img.shields.io/badge/⬇️_Descargar_Último_APK-v1.0.31_build_36_(ARM64)-B92C20?style=for-the-badge" alt="Descargar APK" />
+    <img src="https://img.shields.io/badge/⬇️_Descargar_Último_APK-v1.0.31_build_37_(ARM64)-B92C20?style=for-the-badge" alt="Descargar APK" />
   </a>
   <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/new/choose">
     <img src="https://img.shields.io/badge/🧪_Reportar_Tus_FPS-GitHub-D4A762?style=for-the-badge" alt="Reportar FPS" />
@@ -64,11 +66,11 @@ A diferencia de los emuladores tradicionales o JIT, la recompilación estática 
 
 ---
 
-## ✨ Novedades de `v1.0.31` (`versionCode 36`)
+## ✨ Novedades de `v1.0.31` (`versionCode 37`)
 
-**[Compilación 36](https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/tag/v1.0.31-build.36)** · Instala el APK sobre tu versión actual. Corregimos una causa de los bloques verdes en vídeos de TU2 y un cierre al empezar o cargar partida. Mejoramos la vuelta de los controles tras los vídeos, el filtro de humo, la navegación con mando en Archivos y los bordes en Nativo 4:3. Probamos en un POCO F5 Pro en modo Nativo. Cuéntanos cómo te va en la misma escena.
+**[Compilación 37](https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/tag/v1.0.31-build.37)** · Instala el APK sobre tu versión actual (conserva partidas, ajustes, drivers y DLCs). Añade el modo opcional **4:3 · Pantalla completa** solo para pantallas 4:3 (`#24`, oculto en teléfonos `16:9`/`20:9`), corrige el enrutamiento y foco de mandos externos (`#8`), registra el callback TU2 `0x822256A0` encontrado en *Los Juicios de Santa Lucía* (`#19`, `#8`) y guarda en segundo plano cada 120 ms la lista de shaders/pipelines (`pipelines.bin`) junto con un checkpoint PSO a los 5 s para que el precalentamiento al inicio funcione en sesiones siguientes (`#7`, `#4`).
 
-- **SHA-256 del APK (`dantes_inferno_arm64.apk`):** `b2efcc626e77740ab73cacf17fdb1a5fc86463bdd703689f5467df675a738de6` (`39,778,125` bytes, alineación ELF `16 KiB` en Base y TU2, misma firma v2 para actualizar sin borrar datos).
+- **SHA-256 del APK (`dantes_inferno_arm64.apk`):** `7d0136d683988022c8a526f3db66c98be96f832a48d0d3c455cd07a75c9f31b9` (`39,788,753` bytes, alineación ELF `16 KiB` en Base y TU2, misma firma v2 para actualizar sin borrar datos).
 - **Launcher minimalista estilo consola (4 idiomas), Mi Dispositivo, Respaldo Atómico de Partidas y Diagnóstico Limpio:** nueva interfaz con guía por GPU, autoajuste seguro solo en instalaciones limpias (sin tocar perfiles ni drivers Turnip al actualizar), separación explícita de motor pedido vs planificado/efectivo, respaldo/restauración `.zip` atómica con rollback ante errores y botón **Exportar diagnóstico limpio (.txt)** (`DI31` con `sid=` compartido y rutas privadas redactadas).
 - **Correcciones TU2 ([#4](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/4), [#11](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/11), [#17](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/17), [#19](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/19)):** registra los thunks faltantes de TU2 (`PhysicalAllocator::Alloc` `0x82531488`, `0x82531470`, `0x825B4998..E0`), elimina la llamada errónea a `sub_8295BDB8`, acepta contenedores STFS y `.zip` en `PatchImport` y añade **Desactivar parche TU2 (volver a Base 1.0)** sin tocar partidas ni DLCs.
 - **Recuperación de superficie nativa, relanzamiento limpio y caché PSO ([#18](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/18), [#7](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/7), [#12](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/12), [#15](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/15), [#16](https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/16)):** corrige reanclaje diferido de superficie y auto-recuperación de swapchain en Android 14, mantiene el renderizador elegido manualmente en modo seguro, evita borrados prematuros del caché `VkPipelineCache` en Vulkan del sistema, añade atribución `psoNew`/`texNew` en `NATIVE-SLOW`, ajusta Mali-G615 a `Efectos ligeros = OFF` y recomienda Nativo 540p/30 en Adreno 640 (`#12`). Verificado en POCO F5 Pro; los reportes externos siguen pendientes de confirmación en sus equipos.

@@ -77,7 +77,7 @@ final class FrontMenuTouch {
                 return false;
             }
             if (stamp == 0) return false;
-            boxed = GameConfigManager.getAspectRatioIdx(view.getContext()) != 0;
+            boxed = !BootPolicy.fillsScreen(GameConfigManager.getAspectRatioIdx(view.getContext()));
             row = hit(startX, startY, w, h, boxed, stamp);
             if (row < 0) return false;
             since = e.getEventTime();

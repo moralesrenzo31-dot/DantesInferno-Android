@@ -362,6 +362,12 @@ void LogUnknownTu2Target(uint32_t target, uint32_t lr, const uint8_t* base) noex
     w2 = guest::Load32(base, target + 8u);
     w3 = guest::Load32(base, target + 12u);
   }
+  if (target == 0x822256A0u && base && GuestRangeReadable(target, 24u)) {
+    char tail[104];
+    std::snprintf(tail, sizeof(tail), "TU2 callback 822256A0 skipped tail=%08X %08X",
+                  guest::Load32(base, target + 16u), guest::Load32(base, target + 20u));
+    dantes::WriteBootDiagnosticLine(tail);
+  }
   char buf[220];
   std::snprintf(buf, sizeof(buf),
                 "TU2 unresolved #%zu: target=0x%08X lr=0x%08X ppc=%08X %08X %08X %08X",
@@ -446,7 +452,14 @@ void RegisterTu2MissingFunctions(rex::runtime::FunctionDispatcher* dispatcher,
 
 bool TryExecuteTu2UnresolvedThunk(uint32_t target, PPCContext& ctx, uint8_t* base) noexcept {
   if (tu2::TryLoadCallback(target, ctx, base, GuestRangeReadable, DispatchTu2Registered,
-                           sub_826B89A0, sub_822C3818)) return true;
+                           sub_826B89A0, sub_822C3818)) {
+    if (target == 0x822256A0u) {
+      static std::atomic_flag noted = ATOMIC_FLAG_INIT;
+      if (!noted.test_and_set(std::memory_order_relaxed))
+        WriteBootDiagnosticLine("TU2 callback 822256A0 dispatched");
+    }
+    return true;
+  }
   if (tu2::TryStartupInitializer(target, ctx, base, GuestRangeReadable,
                                   sub_826B89A0, sub_828773D0)) {
     if (target == 0x82948C10u)

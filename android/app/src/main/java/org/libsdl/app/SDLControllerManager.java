@@ -219,6 +219,7 @@ class SDLJoystickHandler {
                 SDLJoystick joystick = getJoystick(device_id);
                 if (joystick == null) {
                     InputDevice joystickDevice = InputDevice.getDevice(device_id);
+                    if (joystickDevice == null) continue; // Unplugged during discovery.
                     joystick = new SDLJoystick();
                     joystick.device_id = device_id;
                     joystick.name = joystickDevice.getName();
@@ -708,7 +709,7 @@ class SDLGenericMotionListener_API14 implements View.OnGenericMotionListener {
     // Generic Motion (mouse hover, joystick...) events go here
     @Override
     public boolean onGenericMotion(View v, MotionEvent event) {
-        if (event.getSource() == InputDevice.SOURCE_JOYSTICK)
+        if (event.isFromSource(InputDevice.SOURCE_JOYSTICK))
             return SDLControllerManager.handleJoystickMotionEvent(event);
 
         float x, y;

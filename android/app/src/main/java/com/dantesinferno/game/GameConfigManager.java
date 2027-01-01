@@ -67,6 +67,7 @@ public class GameConfigManager {
     public static final String PREF_FPS_LIMIT_IDX = "fps_limit_idx";
     public static final String PREF_GAME_LANGUAGE_IDX = "game_language_idx";
     public static final String PREF_ASPECT_RATIO_IDX = "aspect_ratio_idx";
+    private static final String PREF_FILL_4_3 = "full_frame_4_3";
 
     public static final String HUD_PREF_PREFIX = "hud_layout_";
 
@@ -818,14 +819,32 @@ public class GameConfigManager {
         }
     }
 
+    public static boolean supportsFull43(Context context) {
+        android.view.WindowManager wm = context.getSystemService(android.view.WindowManager.class);
+        if (wm == null) return false;
+        android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
+        wm.getDefaultDisplay().getRealMetrics(dm);
+        return BootPolicy.supportsFull43(dm.widthPixels, dm.heightPixels);
+    }
+
     public static int getAspectRatioIdx(Context context) {
-        return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-                      .getInt(PREF_ASPECT_RATIO_IDX, 0); // 0 = Fullscreen Ultrawide Hor+
+        android.content.SharedPreferences prefs =
+                context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
+        // A restored preference or a second display must not change a phone's preset.
+        if (prefs.getBoolean(PREF_FILL_4_3, false) && supportsFull43(context))
+            return BootPolicy.FULL_4_3;
+        int saved = prefs.getInt(PREF_ASPECT_RATIO_IDX, 0);
+        return saved >= 0 && saved < BootPolicy.FULL_4_3 ? saved : 0;
     }
 
     public static void setAspectRatioIdx(Context context, int idx) {
-        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
-               .edit().putInt(PREF_ASPECT_RATIO_IDX, idx).apply();
+        android.content.SharedPreferences.Editor edit =
+                context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit();
+        if (idx == BootPolicy.FULL_4_3) {
+            if (supportsFull43(context)) edit.putBoolean(PREF_FILL_4_3, true).apply();
+        } else if (idx >= 0 && idx < BootPolicy.FULL_4_3) {
+            edit.remove(PREF_FILL_4_3).putInt(PREF_ASPECT_RATIO_IDX, idx).apply();
+        }
     }
 
     public static void saveCustomGamePath(Context context, String path) {
@@ -971,7 +990,7 @@ public class GameConfigManager {
         sb.append("present_safe_area_x = 100\n");
         sb.append("present_safe_area_y = 100\n");
         sb.append("present_allow_overscan_cutoff = false\n");
-        boolean fullscreen = (getAspectRatioIdx(context) == 0);
+        boolean fullscreen = BootPolicy.fillsScreen(getAspectRatioIdx(context));
         sb.append("present_letterbox = ").append(fullscreen ? "false" : "true").append("\n");
         sb.append("present_render_pass_clear = ").append(fullscreen ? "false" : "true").append("\n");
         sb.append("audio_maxqframes = 48\n");

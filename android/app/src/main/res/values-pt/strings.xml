@@ -246,6 +246,8 @@
     <string name="label_game_language">Idioma do Jogo:</string>
     <string name="desc_game_language">Define o idioma Xbox 360 dentro do jogo. Traduções PT-BR (como Tokyo Games / XEX Brasil RGH) usam o slot EN ou ES e o motor detecta automaticamente ROMs Base 1.0 e TU2.</string>
     <string name="label_aspect_ratio">Proporção de Tela:</string>
+    <string name="aspect_full_43">4:3 · Tela cheia</string>
+    <string name="desc_full_43">Tela cheia ocupa a tela 4:3 durante o jogo, nos menus e nas cenas. Imagens 16:9 ficam mais estreitas. Ver+ mantém as proporções originais.</string>
     <string name="desc_aspect_ratio">Ver+ mostra mais acima e abaixo em telas 4:3 no modo Nativo. Xenos mantém 16:9.</string>
     <string name="label_touch_camera_swipe">Deslizar para Mover Câmera</string>
     <string name="desc_touch_camera_swipe">Permite girar a câmera deslizando na área direita da tela.</string>

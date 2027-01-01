@@ -4,6 +4,16 @@ All notable releases of the **Dante's Inferno Native Android ARM64 Port** (Launc
 
 ---
 
+## [v1.0.31 · Build 37](https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/tag/v1.0.31-build.37)
+
+- **Optional 4:3 Full Screen & Ver+ Pause Transitions (#24):** added manual **4:3 · Full screen** in *Options → Display → Aspect Ratio* for 4:3 panels (`1.30–1.37`, OFF by default, stored separately in `full_frame_4_3` so `16:9`/`20:9` phones including POCO F5 Pro never see the option or alter saved presets). Fills gameplay, pause, menus, and cutscenes in both Native and Xenos (Base 1.0 & TU2) with live toggle support and `FrontMenuTouch` alignment, and fixes Ver+ 2-frame fade/shadow depth bleed during pause transitions.
+- **External Gamepad Input & Focus Recovery (#8):** fixed `SDLGenericMotionListener` checking `event.isFromSource(SOURCE_JOYSTICK)` instead of exact `==` (which dropped combined gamepad+joystick analog axes/triggers), added gameplay focus recovery and direct SDL key/joystick fallback when `SDLSurface` loses focus, guarded null unplugged devices during discovery, and logged `Android pad events` in clean diagnostics.
+- **TU2 Callback `0x822256A0` (#19, #8):** added validated TU2 indirect callback handler for `0x822256A0` (`lr=0x825252C4`, observed in *Trials of St. Lucia* "Create your level" and TU2 gameplay logs on build 36).
+- **Persistent Draw-List Flushing & PSO Warmup Matching (#7, #4, #12):** added an asynchronous background writer for `pipelines.bin` (coalesced `fwrite` + `fflush` every 120 ms) so recorded shaders/pipelines survive process kills and warm up automatically on the next launch, tightened the first PSO cache checkpoint to 5 s, added `Native draw list` / `Native PSO checkpoint` boot telemetry, and canonicalized unused color-target and inactive back-stencil state in `HostPipelineKey` to prevent duplicate PSO recompilations.
+- **Mali-G52 Path & Official Release Attribution:** routes entry-level Mali-G52 (distinct from G520/G720) to the shared-memory vertex path and 540p/Xenos defaults, displays the build number (`1.0.31 · 37`) and maintainer credit in the launcher, and adds a **Share Official Link** button.
+- **Verification:** build 36 confirmed working by community on POCO X7 Pro (`#11`, `#25`), POCO X8 Pro (`#23`), Tecno Pova 7 Ultra graphics/TU2 (`#8`), POCO F5 Tokyo Games PT-BR (`#4`), Galaxy M55 boot (`#5`), and POCO X3 Pro 30 FPS gameplay (`#12`). Build 37 fixes (`#24` 4:3 Full screen, `#19` Trials of St. Lucia, `#8` external gamepad, `#7`/`#4` repeat-run PSO persistence) passed local C++/Java/APK verification and await real-device confirmation.
+- ARM64 APK · 39,788,753 bytes · SHA-256 `7d0136d683988022c8a526f3db66c98be96f832a48d0d3c455cd07a75c9f31b9`
+
 ## [v1.0.31 · Build 36](https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/tag/v1.0.31-build.36)
 
 - Corrected a video decoding error behind green blocks in TU2. Fixed a crash when starting or loading a game with TU2 (#4, #8, #11, #19, #23, #25).

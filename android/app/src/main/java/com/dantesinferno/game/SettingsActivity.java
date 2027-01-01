@@ -295,11 +295,17 @@ public class SettingsActivity extends AppCompatActivity {
                     refreshHeaderPill();
                 });
 
+        String[] aspectOptions = getResources().getStringArray(R.array.aspect_ratio_options);
+        boolean offerFull43 = GameConfigManager.supportsFull43(this);
+        if (offerFull43) {
+            aspectOptions = java.util.Arrays.copyOf(aspectOptions, BootPolicy.FULL_4_3 + 1);
+            aspectOptions[BootPolicy.FULL_4_3] = getString(R.string.aspect_full_43);
+        }
         addCycleRow(
                 getString(R.string.opt_aspect_ratio),
-                getResources().getStringArray(R.array.aspect_ratio_options),
+                aspectOptions,
                 GameConfigManager.getAspectRatioIdx(this),
-                getString(R.string.desc_aspect_ratio),
+                getString(offerFull43 ? R.string.desc_full_43 : R.string.desc_aspect_ratio),
                 idx -> GameConfigManager.setAspectRatioIdx(this, idx));
 
         addToggleRow(

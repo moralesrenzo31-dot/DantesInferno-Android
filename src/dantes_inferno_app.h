@@ -27,6 +27,7 @@
 
 #if defined(__ANDROID__)
 #include <android/log.h>
+#include "android_vertical_aspect.h"
 #endif
 
 #if defined(DANTES_TU2_BUILD)
@@ -53,6 +54,15 @@ REXCVAR_DEFINE_STRING(glyph_family, "auto", "UI",
 REXCVAR_DEFINE_DOUBLE(ultrawide_target_aspect, 0.0, "Graphics",
                       "Target aspect ratio for ultrawide (0=disabled, 1.7778=16:9, "
                       "2.3889=21:9, 3.5556=32:9)");
+
+// Keep the startup flags and runtime cvar callback in sync. Otherwise the
+// latter reinstates a 16:9 inset on Xenos for a deliberately full 4:3 view.
+inline bool DanteFillDisplay(double aspect) noexcept {
+#if defined(__ANDROID__)
+  if (dantes::vertical::FullFrame()) return true;
+#endif
+  return aspect >= 1.7778;
+}
 
 class FpsOverlayDialog : public rex::ui::ImGuiDialog {
  public:
@@ -478,7 +488,7 @@ class DantesInfernoApp : public rex::ReXApp {
     double target_aspect = REXCVAR_GET(ultrawide_target_aspect);
     if (target_aspect > 0.0) {
       g_ultrawide_target_aspect = static_cast<float>(target_aspect);
-      if (target_aspect >= 1.7778) {
+      if (DanteFillDisplay(target_aspect)) {
         rex::cvar::SetFlagByName("present_letterbox", "false");
         rex::cvar::SetFlagByName("present_render_pass_clear", "false");
         REXLOG_INFO("ULTRAWIDE: target_aspect={:.4f}, present_letterbox disabled",
@@ -588,7 +598,7 @@ class DantesInfernoApp : public rex::ReXApp {
         [](std::string_view, std::string_view new_value) {
           double aspect = std::stod(std::string(new_value));
           g_ultrawide_target_aspect = static_cast<float>(aspect);
-          if (aspect >= 1.7778) {
+          if (DanteFillDisplay(aspect)) {
             rex::cvar::SetFlagByName("present_letterbox", "false");
           } else {
             rex::cvar::SetFlagByName("present_letterbox", "true");
@@ -676,6 +686,9 @@ class DantesInfernoApp : public rex::ReXApp {
         renderer::SetNativeHooksActive(false);
 #if defined(__ANDROID__)
         dantes::SetXenosHostRenderingDisabled(false);
+        dantes::vertical::Configure(
+            dantes::vertical::target.load(std::memory_order_relaxed), false,
+            dantes::vertical::FullFrame());
 #endif
         rex::cvar::SetFlagByName("renderer", "xenos");
         rex::cvar::SetFlagByName("gpu_host_rendering", "true");

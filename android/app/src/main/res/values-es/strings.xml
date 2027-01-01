@@ -201,6 +201,8 @@
     <string name="label_game_language">Idioma del Juego:</string>
     <string name="desc_game_language">Define el idioma Xbox 360 dentro del juego. Los parches de traducción PT-BR (como Tokyo Games / XEX Brasil RGH) usan la ranura EN o ES y se detectan automáticamente (Base 1.0 y TU2 soportados).</string>
     <string name="label_aspect_ratio">Proporción de Pantalla:</string>
+    <string name="aspect_full_43">4:3 · Pantalla completa</string>
+    <string name="desc_full_43">Pantalla completa llena la pantalla 4:3 al jugar, en menús y en cinemáticas. Las imágenes 16:9 se ven más estrechas. Ver+ conserva sus proporciones.</string>
     <string name="desc_aspect_ratio">Ver+ muestra más por arriba y por abajo en pantallas 4:3 con Nativo. Xenos conserva 16:9.</string>
     <string name="section_gpu_driver">DRIVER GRÁFICO GPU (ADRENOTOOLS)</string>
     <string name="label_custom_turnip_driver">Controlador Vulkan personalizado</string>

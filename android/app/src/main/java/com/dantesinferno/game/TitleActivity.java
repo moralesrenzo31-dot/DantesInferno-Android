@@ -63,6 +63,8 @@ public class TitleActivity extends AppCompatActivity {
     private Screen currentScreen = Screen.HOME;
     private String mAppliedLanguage = LocaleHelper.LANG_AUTO;
     private String mAppVersionName = "1.0.31";
+    private int mAppBuild;
+    private static final String MAINTAINER = "@moralesrenzo31-dot";
     private AppUpdater.CheckResult mLatestUpdateResult;
 
     // Top bar & dock
@@ -167,6 +169,7 @@ public class TitleActivity extends AppCompatActivity {
             android.content.pm.PackageInfo pInfo = getPackageManager().getPackageInfo(getPackageName(), 0);
             if (pInfo != null && pInfo.versionName != null && !pInfo.versionName.isEmpty()) {
                 mAppVersionName = pInfo.versionName;
+                mAppBuild = pInfo.versionCode;
             }
         } catch (Exception ignored) {}
 
@@ -386,7 +389,7 @@ public class TitleActivity extends AppCompatActivity {
         }
 
         if (tvVersionBadge != null) {
-            tvVersionBadge.setText("v" + mAppVersionName);
+            tvVersionBadge.setText("v" + installedVersion());
         }
         if (btnDockLanguage != null) {
             btnDockLanguage.setText("🌐 " + LocaleHelper.getShortBadgeLabel(this));
@@ -468,6 +471,9 @@ public class TitleActivity extends AppCompatActivity {
             }
         });
         findViewById(R.id.btn_support_github).setOnClickListener(v -> openUrl(REPO_URL));
+        findViewById(R.id.btn_share_official).setOnClickListener(v -> shareOfficialRelease());
+        TextView byline = findViewById(R.id.tv_android_maintainer);
+        byline.setText("Android · " + MAINTAINER);
         findViewById(R.id.btn_support_issues).setOnClickListener(v -> openUrl(ISSUES_URL));
         View btnExportDiag = findViewById(R.id.btn_support_export_diag);
         if (btnExportDiag != null) {
@@ -513,6 +519,8 @@ public class TitleActivity extends AppCompatActivity {
         layoutConsoleDock.setVisibility(screen == Screen.HOME ? View.VISIBLE : View.GONE);
         tvSectionBreadcrumb.setVisibility(screen == Screen.HOME ? View.GONE : View.VISIBLE);
         btnFooterBack.setVisibility(screen == Screen.HOME ? View.GONE : View.VISIBLE);
+        findViewById(R.id.tv_android_maintainer).setVisibility(
+                screen == Screen.HOME ? View.VISIBLE : View.GONE);
 
         switch (screen) {
             case HOME:
@@ -857,7 +865,7 @@ public class TitleActivity extends AppCompatActivity {
     }
 
     private void refreshUpdatesPanel() {
-        tvUpdatesInstalled.setText(getString(R.string.console_updates_current_fmt, mAppVersionName));
+        tvUpdatesInstalled.setText(getString(R.string.console_updates_current_fmt, installedVersion()));
         File storageDir = GameConfigManager.getStorageDir(this);
         String logPath = storageDir != null
                 ? new File(new File(storageDir, "logs"), "last_boot.log").getAbsolutePath()
@@ -912,6 +920,22 @@ public class TitleActivity extends AppCompatActivity {
         Intent intent = new Intent(TitleActivity.this, SettingsActivity.class);
         intent.putExtra(SettingsActivity.EXTRA_INITIAL_TAB, initialTabId);
         startActivity(intent);
+    }
+
+    private String installedVersion() {
+        return mAppBuild > 0 ? mAppVersionName + " · " + mAppBuild : mAppVersionName;
+    }
+
+    private void shareOfficialRelease() {
+        String link = REPO_URL + "/releases/latest";
+        String text = getString(R.string.console_share_release_text, MAINTAINER, link);
+        Intent share = new Intent(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_TEXT, text);
+        try {
+            startActivity(Intent.createChooser(share, getString(R.string.console_share_release)));
+        } catch (android.content.ActivityNotFoundException unavailable) {
+            openUrl(link);
+        }
     }
 
     private void openUrl(String url) {

@@ -24,7 +24,9 @@ import android.os.PowerManager;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.Display;
+import android.view.InputDevice;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
@@ -143,6 +145,7 @@ public class MainActivity extends SDLActivity {
     private float mReportedHz;
     private int mSessionEdge;
     private String mSessionId;
+    private int padSignals;
     private RendererSession rendererSession;
 
     static int activeRenderer() {
@@ -241,12 +244,12 @@ public class MainActivity extends SDLActivity {
     public static native void nativeSetLowEndEffects(boolean enabled);
     public static native void nativeSetOutputEdge(int edge);
     public static native void nativeSetGraphicsConfig(int resScale, boolean vsync, String presentEffect, boolean asyncShaders, int pipelineThreads, int presentMode, int anisotropic);
-    public static native void nativeSetExtendedConfig(int perfProfile, int userLanguage, double ultrawideAspect, boolean fifoRelaxed, int fpsLimit);
+    public static native void nativeSetExtendedConfig(int perfProfile, int userLanguage, double ultrawideAspect, boolean fifoRelaxed, int fpsLimit, boolean fill43);
     public static native void nativeSetFpsLimit(int fpsLimit);
     public static native void nativeSetPaused(boolean paused);
     public static native void nativeOnSurfaceDestroyedSync();
     public static native void nativeOnSurfaceReady();
-    public static native void nativeApplyLiveSettings(String presentEffect, int anisotropic, double ultrawideAspect);
+    public static native void nativeApplyLiveSettings(String presentEffect, int anisotropic, double ultrawideAspect, boolean fill43);
     public static native void nativeGetIsoProgress(long[] out);
     public static native String nativeGetLastBootError();
     public static native long nativeGetGuestFrameCount();
@@ -405,6 +408,8 @@ public class MainActivity extends SDLActivity {
         getSharedPreferences(PREF_NAME, MODE_PRIVATE)
                 .edit()
                 .putLong("last_played_epoch_ms", System.currentTimeMillis())
+                .putInt("pad_signals", 0)
+                .putString("pad_session", mSessionId)
                 .apply();
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
 
@@ -465,7 +470,7 @@ public class MainActivity extends SDLActivity {
             boolean changed = !epoch.equals(prefs.getString("gpu_epoch_v1", null));
             int ready = changed ? 0 : prefs.getInt("gpu_ready_v1", 0);
             if (ready == GraphicsCacheEpoch.ALL) {
-                cacheStatus = "warm";
+                cacheStatus = "epoch-current";
                 return;
             }
             GraphicsCacheEpoch.Result result = GraphicsCacheEpoch.prepare(
@@ -671,7 +676,8 @@ public class MainActivity extends SDLActivity {
                 RendererSession.modeCode(rendererSession.requestedMode),
                 useNativeRenderer, custom, mSessionEdge, perfProfile);
         int userLanguage = GameConfigManager.resolveXboxLanguageId(this);
-        double ultrawideAspect = selectedDisplayAspect(useNativeRenderer);
+        int aspectMode = GameConfigManager.getAspectRatioIdx(this);
+        double ultrawideAspect = selectedDisplayAspect(aspectMode, useNativeRenderer);
         boolean fifoRelaxed = (presentMode == 0);
         int initialThermalStatus = currentThermalStatus();
         mThermalStatus = initialThermalStatus;
@@ -679,7 +685,8 @@ public class MainActivity extends SDLActivity {
         mLastAppliedFpsCap = initialFpsCap;
         Log.i(TAG, "ThermalGuard initial: mode=" + mConfiguredFpsMode + ", thermal=" + initialThermalStatus
                 + ", requested=" + mRequestedHz + " Hz, reported=" + mReportedHz + " Hz -> cap=" + initialFpsCap + " FPS");
-        nativeSetExtendedConfig(perfProfile, userLanguage, ultrawideAspect, fifoRelaxed, initialFpsCap);
+        nativeSetExtendedConfig(perfProfile, userLanguage, ultrawideAspect, fifoRelaxed,
+                initialFpsCap, aspectMode == BootPolicy.FULL_4_3);
     }
 
     private int currentThermalStatus() {
@@ -735,10 +742,57 @@ public class MainActivity extends SDLActivity {
     }
 
 
+    // Only recover focus for physical pads in gameplay. Let the HUD editor,
+    // pause controls, IME, system shortcuts and touch input keep their focus.
+    private boolean gamepadActive() {
+        return !mBrokenLibraries && mSDLThread != null && mSDLThread.isAlive()
+                && mSurface != null && hasWindowFocus()
+                && (mTextEdit == null || !mTextEdit.hasFocus())
+                && (mVirtualController == null || mVirtualController.allowsGameplayInput());
+    }
+
+    private void notePadSignal(int bits) {
+        // Only record whether button / axis / focus events reached Android.
+        // No controller name, identifiers, key codes or motion values.
+        if ((padSignals & bits) == bits) return;
+        padSignals |= bits;
+        getSharedPreferences(PREF_NAME, MODE_PRIVATE).edit().putInt("pad_signals", padSignals).apply();
+    }
+
+    private void routePadToGame(int signal) {
+        boolean restored = !mSurface.hasFocus() && mSurface.requestFocus();
+        notePadSignal(signal | (restored ? 4 : 0));
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        if (event.getActionMasked() == MotionEvent.ACTION_MOVE
+                && event.isFromSource(InputDevice.SOURCE_JOYSTICK) && event.getDeviceId() >= 0
+                && gamepadActive()) {
+            routePadToGame(2);
+            if (!mSurface.hasFocus()) {
+                return org.libsdl.app.SDLControllerManager.handleJoystickMotionEvent(event);
+            }
+        }
+        return super.dispatchGenericMotionEvent(event);
+    }
+
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (event != null) {
             int keyCode = event.getKeyCode();
+            if ((KeyEvent.isGamepadButton(keyCode) ||
+                    (keyCode >= KeyEvent.KEYCODE_DPAD_UP && keyCode <= KeyEvent.KEYCODE_DPAD_CENTER))
+                    && event.getDeviceId() >= 0 && gamepadActive()) {
+                InputDevice pad = event.getDevice();
+                if (pad != null && (pad.supportsSource(InputDevice.SOURCE_GAMEPAD)
+                        || pad.supportsSource(InputDevice.SOURCE_JOYSTICK))) {
+                    routePadToGame(1);
+                    if (!mSurface.hasFocus()) {
+                        return SDLActivity.handleKeyEvent(mSurface, keyCode, event, null);
+                    }
+                }
+            }
             if (keyCode == KeyEvent.KEYCODE_VOLUME_UP ||
                     keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
                     keyCode == KeyEvent.KEYCODE_VOLUME_MUTE) {
@@ -1076,8 +1130,7 @@ public class MainActivity extends SDLActivity {
         }
     }
 
-    private double selectedDisplayAspect(boolean nativeMode) {
-        int mode = GameConfigManager.getAspectRatioIdx(this);
+    private double selectedDisplayAspect(int mode, boolean nativeMode) {
         if (mode == 1) return 0;
         android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
         getWindowManager().getDefaultDisplay().getRealMetrics(dm);
@@ -1089,8 +1142,12 @@ public class MainActivity extends SDLActivity {
             GameConfigManager.saveTomlConfig(this);
             String effect = GameConfigManager.getPresentEffectString(this);
             int aniso = GameConfigManager.getAnisotropicValue(this);
-            double ultrawideAspect = selectedDisplayAspect(rendererSession != null && rendererSession.nativeMode);
-            nativeApplyLiveSettings(effect, aniso, ultrawideAspect);
+            int aspectMode = GameConfigManager.getAspectRatioIdx(this);
+            boolean nativeActive = rendererSession != null && (rendererSession.actual > 0
+                    ? rendererSession.actual == RendererPolicy.NATIVE
+                    : rendererSession.nativeMode);
+            double ultrawideAspect = selectedDisplayAspect(aspectMode, nativeActive);
+            nativeApplyLiveSettings(effect, aniso, ultrawideAspect, aspectMode == BootPolicy.FULL_4_3);
             nativeSetLowEndEffects(GameConfigManager.isLowEndEffectsEnabled(this));
         } catch (Throwable t) {
             Log.w(TAG, "applyLiveSettingsFromPrefs skipped: " + t.getMessage());

@@ -37,7 +37,10 @@ final class RendererPolicy {
                 || id.contains("adreno650") || id.contains("adreno660") || id.contains("adreno642");
         boolean mali = id.contains("malig615") || id.contains("malig720") || id.contains("immortalis");
         boolean lowMemOrOldVk = (memoryMb > 0 && memoryMb < 5000) || oldVulkan;
-        boolean limited = id.contains("malig57") || adreno6High || lowMemOrOldVk;
+        int g52 = id.indexOf("malig52");
+        boolean entryG52 = g52 >= 0 && (g52 + 7 == id.length()
+                || !Character.isDigit(id.charAt(g52 + 7)));
+        boolean limited = entryG52 || id.contains("malig57") || adreno6High || lowMemOrOldVk;
         // Adreno 640/650/660/644 (e.g. POCO X3 Pro Snapdragon 860, #12) initialize Native
         // DiligentCore/Vulkan cleanly and run far faster than Xenos (especially at 540p with
         // dante_low_end_effects), while AUTO still falls back to Xenos if Native ever fails.

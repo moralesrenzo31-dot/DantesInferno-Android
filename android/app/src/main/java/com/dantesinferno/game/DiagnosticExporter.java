@@ -82,6 +82,14 @@ final class DiagnosticExporter {
         if (storageDir != null) {
             File logsDir = new File(storageDir, "logs");
             String boot = appendSanitizedTail(sb, "last_boot.log", new File(logsDir, "last_boot.log"));
+            android.content.SharedPreferences pad = context.getSharedPreferences(
+                    "dantes_settings", android.content.Context.MODE_PRIVATE);
+            if (!boot.isEmpty() && boot.equals(pad.getString("pad_session", ""))) {
+                int flags = pad.getInt("pad_signals", 0);
+                sb.append("Android pad events: button=").append((flags & 1) != 0)
+                        .append(" axis=").append((flags & 2) != 0)
+                        .append(" focusRecovered=").append((flags & 4) != 0).append('\n');
+            }
             String exit = appendSanitizedTail(sb, "last_abnormal_exit.log", new File(logsDir, "last_abnormal_exit.log"));
             if (!boot.isEmpty() && !exit.isEmpty())
                 sb.append("Abnormal exit matches last boot: ").append(boot.equals(exit)).append('\n');

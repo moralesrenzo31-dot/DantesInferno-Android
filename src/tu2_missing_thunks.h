@@ -75,7 +75,7 @@ inline int16_t SignExtend16(uint32_t insn) noexcept {
   return static_cast<int16_t>(insn & 0xFFFFu);
 }
 
-// These eight TU2-only indirect entries were absent from the generated map.
+// These TU2-only indirect entries were absent from the generated map.
 // Compare against the loaded revision before handling them. Never guess a
 // return value for a different entry or advance a stream on a rejected call.
 template <typename Access, typename Dispatch, typename Store, typename Submit>
@@ -110,6 +110,30 @@ inline bool TryLoadCallback(uint32_t pc, PPCContext& ctx, uint8_t* base, Access&
       ctx.r5.s64 = 2;
       store(ctx, base);
       return true;
+    }
+    case 0x822256A0u: {
+      // TU2 only. Adjacent handlers use the same prefix for register and
+      // unregister. Read the actual tail, never infer it from the neighbour.
+      constexpr uint32_t slot = 0x82CCE1FCu;
+      uint32_t tail = 0;
+      if (!matches(0x3D6082CDu, 0x7C651B78u, 0x38800011u, 0x806BE1FCu) ||
+          !access(pc + 16, 4, false) ||
+          !DecodeUnconditionalBranch(pc + 16, read(pc + 16), tail) ||
+          (tail != 0x82207398u && tail != 0x82207480u) ||
+          !access(slot, 4, false)) return false;
+      const uint32_t receiver = read(slot);
+      if (!range(receiver, 0, 4) || !range(arg, 0, 4)) return false;
+      const auto saved3 = ctx.r3, saved4 = ctx.r4, saved5 = ctx.r5, saved11 = ctx.r11;
+      ctx.r11.s64 = static_cast<int32_t>(0x82CD0000u);
+      ctx.r5.u64 = ctx.r3.u64;
+      ctx.r4.s64 = 17;
+      ctx.r3.u64 = receiver;
+      if (dispatch(tail, ctx, base)) return true;
+      ctx.r3 = saved3;
+      ctx.r4 = saved4;
+      ctx.r5 = saved5;
+      ctx.r11 = saved11;
+      return false;
     }
     case 0x822C6088u: {
       if (!matches(0x80830010u, 0x38C00020u, 0x38A40200u, 0x4BFFD784u) ||

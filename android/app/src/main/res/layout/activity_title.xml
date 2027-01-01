@@ -1167,6 +1167,19 @@
                             android:textStyle="bold" />
 
                         <androidx.appcompat.widget.AppCompatButton
+                            android:id="@+id/btn_share_official"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:minHeight="44dp"
+                            android:layout_marginTop="8dp"
+                            android:background="@drawable/inferno_action"
+                            android:text="@string/console_share_release"
+                            android:textAllCaps="true"
+                            android:textColor="#E59A30"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold" />
+
+                        <androidx.appcompat.widget.AppCompatButton
                             android:id="@+id/btn_support_issues"
                             android:layout_width="match_parent"
                             android:layout_height="38dp"
@@ -1228,6 +1241,15 @@
                 android:text="@string/console_hint_play"
                 android:textColor="#C4B5A0"
                 android:textSize="11.5sp" />
+
+            <TextView
+                android:id="@+id/tv_android_maintainer"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:maxLines="1"
+                android:textColor="#D4A762"
+                android:textSize="10.5sp" />
 
             <TextView
                 android:id="@+id/btn_footer_back"

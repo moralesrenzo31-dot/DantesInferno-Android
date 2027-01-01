@@ -1,5 +1,7 @@
 # Dante's Inferno — Нативный порт для Android (ARM64 / Vulkan)
 
+Эту сборку для Android поддерживает [@moralesrenzo31-dot](https://github.com/moralesrenzo31-dot). Пожалуйста, делитесь [официальной ссылкой на APK и обновления](https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/latest). Файлы игры в APK не входят.
+
 <p align="center">
   <strong>🌐 Language / Idioma / Язык:</strong><br/>
   <a href="../README.md">🇺🇸 English</a> ·
@@ -14,7 +16,7 @@
 
 <p align="center">
   <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/latest">
-    <img src="https://img.shields.io/badge/⬇️_Скачать_APK-v1.0.31_build_36_(ARM64)-B92C20?style=for-the-badge" alt="Скачать APK" />
+    <img src="https://img.shields.io/badge/⬇️_Скачать_APK-v1.0.31_build_37_(ARM64)-B92C20?style=for-the-badge" alt="Скачать APK" />
   </a>
   <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/new/choose">
     <img src="https://img.shields.io/badge/🧪_Сообщить_FPS-GitHub-D4A762?style=for-the-badge" alt="Сообщить FPS" />
@@ -64,11 +66,11 @@
 
 ---
 
-## ✨ Что нового в `v1.0.31` (`versionCode 36`)
+## ✨ Что нового в `v1.0.31` (`versionCode 37`)
 
-**[Сборка 36](https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/tag/v1.0.31-build.36)** · Установите APK поверх текущей версии. Исправлены одна из причин появления зелёных блоков в роликах TU2 и ошибка, из-за которой игра закрывалась при начале новой игры или загрузке сохранения. Улучшены возврат сенсорного управления после роликов, фильтр дыма, навигация с геймпада в разделе файлов и отображение границ кадра в нативном режиме 4:3. Сборку проверили на POCO F5 Pro в нативном режиме. Попробуйте пройти тот же эпизод на своём устройстве.
+**[Сборка 37](https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/tag/v1.0.31-build.37)** · Установите APK поверх текущей версии (сохраняет сейвы, настройки, драйверы и DLC). Добавлен опциональный режим **4:3 · Во весь экран** только для экранов 4:3 (`#24`, скрыт на обычных телефонах `16:9`/`20:9`), исправлены ввод и фокус внешних геймпадов (`#8`), добавлен отсутствующий колбэк TU2 `0x822256A0` из *Trials of St. Lucia* (`#19`, `#8`), а список шейдеров/пайплайнов (`pipelines.bin`) теперь асинхронно сохраняется каждые 120 мс вместе с контрольной точкой PSO через 5 с для прогрева при следующем запуске (`#7`, `#4`).
 
-- **SHA-256 APK (`dantes_inferno_arm64.apk`):** `b2efcc626e77740ab73cacf17fdb1a5fc86463bdd703689f5467df675a738de6` (`39 778 125` байт, выравнивание ELF `16 KiB` для Base и TU2, совместимая подпись v2).
+- **SHA-256 APK (`dantes_inferno_arm64.apk`):** `7d0136d683988022c8a526f3db66c98be96f832a48d0d3c455cd07a75c9f31b9` (`39 788 753` байт, выравнивание ELF `16 KiB` для Base и TU2, совместимая подпись v2).
 - **Обновлённый лаунчер в консольном стиле (4 языка), «Моё устройство», атомарный бэкап сохранений и экспорт чистой диагностики (`DI31` + `sid=`):** автонастройка только при чистой установке с сохранением настроек и Turnip при обновлении, проверка конфликтов и откат при ошибке восстановления `.zip`.
 - **Исправления TU2 (#4, #11, #17, #19) и восстановления поверхности/кэша PSO (#18, #7, #12, #15, #16):** регистрация отсутствующих функций TU2 (`0x82531488`, `0x82531470`, `0x825B4998..E0`), удаление ошибочного `sub_8295BDB8`, импорт STFS/`.zip`, безопасное отключение `default.xexp` без потери сохранений, исправление восстановления Vulkan swapchain на Android 14 и сохранение `VkPipelineCache` на системном драйвере. Проверено на POCO F5 Pro; внешние устройства ожидают повторной проверки.
 

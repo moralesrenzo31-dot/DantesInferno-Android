@@ -249,6 +249,10 @@ public class VirtualControllerLayout extends RelativeLayout {
         this.hostCallback = callback;
     }
 
+    boolean allowsGameplayInput() {
+        return !mEditMode && !mPauseOverlayOpen;
+    }
+
     public boolean isPauseOverlayOpen() {
         return mPauseOverlayOpen;
     }

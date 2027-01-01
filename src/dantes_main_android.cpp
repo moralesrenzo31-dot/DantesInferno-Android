@@ -357,9 +357,10 @@ void ApplyGraphicsConfig() {
     if (g_graphics_config.ultrawide_aspect > 0.0) {
       rex::cvar::SetFlagByName("ultrawide_target_aspect", std::to_string(g_graphics_config.ultrawide_aspect));
       g_ultrawide_target_aspect = static_cast<float>(g_graphics_config.ultrawide_aspect);
-      rex::cvar::SetFlagByName("present_letterbox", "false");
-      // Skip clearing the swapchain attachment before full-screen edge-to-edge blit
-      rex::cvar::SetFlagByName("present_render_pass_clear", "false");
+      const bool fill_display = DanteFillDisplay(g_graphics_config.ultrawide_aspect);
+      rex::cvar::SetFlagByName("present_letterbox", fill_display ? "false" : "true");
+      // Skip clearing the swapchain attachment only when blitting edge-to-edge
+      rex::cvar::SetFlagByName("present_render_pass_clear", fill_display ? "false" : "true");
       rex::cvar::SetFlagByName("dante_ui_16_9", "false");
     } else {
       rex::cvar::SetFlagByName("ultrawide_target_aspect", "0.0");
@@ -937,11 +938,15 @@ Java_com_dantesinferno_game_MainActivity_nativeSetGraphicsConfig(
 extern "C" JNIEXPORT void JNICALL
 Java_com_dantesinferno_game_MainActivity_nativeSetExtendedConfig(
     JNIEnv* /* env */, jobject /* thiz */,
-    jint perf_profile, jint user_language, jdouble ultrawide_aspect, jboolean fifo_relaxed, jint fps_limit) {
+    jint perf_profile, jint user_language, jdouble ultrawide_aspect, jboolean fifo_relaxed, jint fps_limit,
+    jboolean fill_4_3) {
   g_graphics_config.perf_profile = perf_profile;
   g_graphics_config.user_language = user_language;
   g_graphics_config.ultrawide_aspect = ultrawide_aspect;
-  dantes::vertical::Configure(ultrawide_aspect, g_graphics_config.use_native_renderer);
+  dantes::vertical::Configure(ultrawide_aspect, g_graphics_config.use_native_renderer,
+                              fill_4_3 == JNI_TRUE);
+  if (dantes::vertical::FullFrame())
+    MAIN_LOGI("Full 4:3 display active, camera and UI aspect=%.4f", ultrawide_aspect);
   g_graphics_config.fifo_relaxed = fifo_relaxed;
   const int initial_limit = (fps_limit >= 30 && fps_limit <= 60) ? fps_limit : 60;
   g_graphics_config.extended_configured = true;
@@ -990,7 +995,7 @@ Java_com_dantesinferno_game_MainActivity_nativeOnSurfaceReady(
 extern "C" JNIEXPORT void JNICALL
 Java_com_dantesinferno_game_MainActivity_nativeApplyLiveSettings(
     JNIEnv* env, jclass /* clazz */,
-    jstring present_effect, jint anisotropic, jdouble ultrawide_aspect) {
+    jstring present_effect, jint anisotropic, jdouble ultrawide_aspect, jboolean fill_4_3) {
   if (present_effect) {
     const char* effect_str = env->GetStringUTFChars(present_effect, nullptr);
     if (effect_str) {
@@ -1002,15 +1007,19 @@ Java_com_dantesinferno_game_MainActivity_nativeApplyLiveSettings(
   g_graphics_config.anisotropic = anisotropic;
   rex::cvar::SetFlagByName("anisotropic_override", std::to_string(anisotropic));
   g_graphics_config.ultrawide_aspect = ultrawide_aspect;
-  dantes::vertical::Configure(ultrawide_aspect, g_graphics_config.use_native_renderer);
+  dantes::vertical::Configure(ultrawide_aspect, g_graphics_config.use_native_renderer,
+                              fill_4_3 == JNI_TRUE);
+  if (dantes::vertical::FullFrame())
+    MAIN_LOGI("Full 4:3 display active, camera and UI aspect=%.4f", ultrawide_aspect);
   rex::cvar::SetFlagByName("present_safe_area_x", "100");
   rex::cvar::SetFlagByName("present_safe_area_y", "100");
   rex::cvar::SetFlagByName("present_allow_overscan_cutoff", "false");
   if (ultrawide_aspect > 0.0) {
     rex::cvar::SetFlagByName("ultrawide_target_aspect", std::to_string(ultrawide_aspect));
     g_ultrawide_target_aspect = static_cast<float>(ultrawide_aspect);
-    rex::cvar::SetFlagByName("present_letterbox", "false");
-    rex::cvar::SetFlagByName("present_render_pass_clear", "false");
+    const bool fill_display = DanteFillDisplay(ultrawide_aspect);
+    rex::cvar::SetFlagByName("present_letterbox", fill_display ? "false" : "true");
+    rex::cvar::SetFlagByName("present_render_pass_clear", fill_display ? "false" : "true");
     rex::cvar::SetFlagByName("dante_ui_16_9", "false");
   } else {
     rex::cvar::SetFlagByName("ultrawide_target_aspect", "0.0");

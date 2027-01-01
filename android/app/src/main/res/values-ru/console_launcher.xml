@@ -72,6 +72,8 @@
     <string name="console_updates_offline">Нет сети или сервер недоступен. Нажмите «Проверить обновления».</string>
     <string name="console_updates_check_btn">ПРОВЕРИТЬ ОБНОВЛЕНИЯ</string>
     <string name="console_updates_download_btn">СКАЧАТЬ И УСТАНОВИТЬ</string>
+    <string name="console_share_release">Поделиться ссылкой</string>
+    <string name="console_share_release_text">Dante’s Inferno для Android · Проект поддерживает %1$s\nОфициальный APK и обновления · %2$s\nФайлы игры в APK не входят.</string>
     <string name="console_support_github_btn">ОТКРЫТЬ РЕПОЗИТОРИЙ GITHUB</string>
     <string name="console_support_issues_btn">СООБЩИТЬ ОБ ОШИБКЕ (GITHUB)</string>
     <string name="console_support_log_fmt">Путь к журналу диагностики:\n%1$s</string>

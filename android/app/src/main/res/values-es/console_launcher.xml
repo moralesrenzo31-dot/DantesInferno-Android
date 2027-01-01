@@ -72,6 +72,8 @@
     <string name="console_updates_offline">Sin conexión o no disponible. Toca Buscar actualizaciones para reintentar.</string>
     <string name="console_updates_check_btn">BUSCAR ACTUALIZACIONES</string>
     <string name="console_updates_download_btn">DESCARGAR E INSTALAR</string>
+    <string name="console_share_release">Compartir enlace oficial</string>
+    <string name="console_share_release_text">Dante’s Inferno para Android · Mantenido por %1$s\nAPK oficial y actualizaciones · %2$s\nEl APK se distribuye sin los archivos del juego.</string>
     <string name="console_support_github_btn">ABRIR REPOSITORIO EN GITHUB</string>
     <string name="console_support_issues_btn">REPORTAR UN FALLO (GITHUB)</string>
     <string name="console_support_log_fmt">Ruta del registro de diagnóstico:\n%1$s</string>

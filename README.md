@@ -1,5 +1,7 @@
 # Dante's Inferno — Native Android Port (ARM64 / Vulkan)
 
+Android build maintained by [@moralesrenzo31-dot](https://github.com/moralesrenzo31-dot). When sharing this version, please link to the [official APK and updates](https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/latest). Game files are not included.
+
 <p align="center">
   <strong>🌐 Language / Idioma / Язык:</strong><br/>
   <strong>🇺🇸 English</strong> ·
@@ -14,7 +16,7 @@
 
 <p align="center">
   <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/latest">
-    <img src="https://img.shields.io/badge/⬇️_Download_Latest_APK-v1.0.31_build_36_(ARM64)-B92C20?style=for-the-badge" alt="Download Latest APK" />
+    <img src="https://img.shields.io/badge/⬇️_Download_Latest_APK-v1.0.31_build_37_(ARM64)-B92C20?style=for-the-badge" alt="Download Latest APK" />
   </a>
   <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/new/choose">
     <img src="https://img.shields.io/badge/🧪_Report_Your_Device_FPS-GitHub-D4A762?style=for-the-badge" alt="Report Your Device FPS" />
@@ -64,11 +66,11 @@ Unlike traditional emulators or JIT runtimes, static recompilation translates th
 
 ---
 
-## ✨ What's New in `v1.0.31` (`versionCode 36`)
+## ✨ What's New in `v1.0.31` (`versionCode 37`)
 
-**[Build 36](https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/tag/v1.0.31-build.36)** · Install over your existing app. We fixed a cause of green blocks in TU2 videos and a crash when starting or loading a game. We also improved touch controls after videos, smoke removal, controller navigation in Files and the borders in Native 4:3 mode. Tested on a POCO F5 Pro in Native mode. Please try the same scene on your device.
+**[Build 37](https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/tag/v1.0.31-build.37)** · Install over your existing app (keeps saves, settings, drivers, and DLCs). Adds an optional **4:3 · Full screen** mode for 4:3 displays (`#24`, hidden on normal `16:9`/`20:9` phones), fixes external gamepad input & focus recovery (`#8`), adds the missing TU2 callback `0x822256A0` hit in *Trials of St. Lucia* (`#19`, `#8`), and flushes the shader/pipeline draw list (`pipelines.bin`) in the background every 120 ms with a 5 s PSO checkpoint so repeat-run startup warmup survives process exits (`#7`, `#4`).
 
-- **APK SHA-256 (`dantes_inferno_arm64.apk`):** `b2efcc626e77740ab73cacf17fdb1a5fc86463bdd703689f5467df675a738de6` (`39,778,125` bytes, `16 KiB` ELF alignment on Base & TU2, same v2 signing key as build 35).
+- **APK SHA-256 (`dantes_inferno_arm64.apk`):** `7d0136d683988022c8a526f3db66c98be96f832a48d0d3c455cd07a75c9f31b9` (`39,788,753` bytes, `16 KiB` ELF alignment on Base & TU2, same v2 signing key as build 36).
 - **Redesigned 4-Language Minimalist Console Launcher & Hardware Advisor (`DeviceAdvisor`, `SaveBackupManager`, `DiagnosticExporter`):**
   - Clean console-style layout (**English / Español / Português / Русский**) with **My Device** hardware inspection, clear per-GPU driver guidance, 1-tap **Auto-Configure**, automatic first-run defaults strictly on brand-new installs (preserving all existing settings & custom Turnip profiles on upgrades), and explicit **requested vs next-launch engine** display.
   - **Atomic Save Backup & Restore (`.zip`):** two-phase staging with overwrite confirmation and automatic rollback on failure — never touches DLCs, `default.xex`, or existing saves if an archive fails validation.

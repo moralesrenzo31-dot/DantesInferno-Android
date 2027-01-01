@@ -81,6 +81,7 @@ bool AndroidDetachPending() noexcept;
 #include <mutex>
 #include <set>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <tuple>
 #include <unordered_map>
@@ -359,6 +360,7 @@ RenderScale g_render_scale;
 std::atomic<bool> g_standard_definition{false};
 std::string g_scale_resolution;
 double g_scale_aspect_setting = 0.0;
+bool g_scale_letterbox = true;
 double g_requested_aspect = 0.0;
 uint32_t g_scale_window_width = 0, g_scale_window_height = 0;
 
@@ -376,6 +378,7 @@ void SetStartupModeFlags(const RenderScale& scale) {
 void RememberScaleInputs() {
   g_scale_resolution = REXCVAR_GET(dante_resolution);
   g_scale_aspect_setting = rex::cvar::Query<double>("ultrawide_target_aspect");
+  g_scale_letterbox = rex::cvar::Query<bool>("present_letterbox");
   g_scale_window_width = g_window ? g_window->GetActualPhysicalWidth() : 0;
   g_scale_window_height = g_window ? g_window->GetActualPhysicalHeight() : 0;
 }
@@ -1674,8 +1677,15 @@ void SavePsoCacheAsyncLocked(bool checkpoint = false) {
       try {
         dl::RefCntAutoPtr<dl::IDataBlob> blob;
         cache->GetData(&blob);
-        if (WritePsoBlobToDisk(std::move(blob), std::move(path)))
-          g_pso_cache_saved_pipelines.store(target, std::memory_order_release);
+        const auto bytes = blob ? blob->GetSize() : 0;
+        const bool saved = WritePsoBlobToDisk(std::move(blob), std::move(path));
+        if (saved) g_pso_cache_saved_pipelines.store(target, std::memory_order_release);
+#if defined(__ANDROID__)
+        static std::atomic_flag noted_save = ATOMIC_FLAG_INIT, noted_error = ATOMIC_FLAG_INIT;
+        if (!(saved ? noted_save : noted_error).test_and_set(std::memory_order_relaxed))
+          dantes::WriteBootDiagnosticLine(fmt::format("Native PSO checkpoint ok={} bytes={} created={}",
+              int(saved), bytes, target));
+#endif
       } catch (...) {
         // A failed optional snapshot must not stop the game.
       }
@@ -1688,6 +1698,7 @@ void SavePsoCacheAsyncLocked(bool checkpoint = false) {
 
 void CreatePsoCache(const std::filesystem::path& path, const std::filesystem::path& previous) {
   g_pso_cache_path = path;
+  g_pso_cache_saved_pipelines.store(0, std::memory_order_relaxed);
   std::vector<uint8_t> data;
   std::error_code ec;
   const auto& input = !g_safe_start && !std::filesystem::exists(path, ec) ? previous : path;
@@ -1896,7 +1907,18 @@ bool Start(rex::ui::Window* window, const std::filesystem::path& cache_dir, std:
   const uint32_t max_ssbo = g_device->MaxStorageBufferRange();
   const uint32_t sb_count =
       1u << rex::graphics::SpirvShaderTranslator::GetSharedMemoryStorageBufferCountLog2(max_ssbo);
-  const bool enable_dyn_vtx = (g_device->MaxPerStageStorageBuffers() >= sb_count + 1);
+  bool enable_dyn_vtx = (g_device->MaxPerStageStorageBuffers() >= sb_count + 1);
+#if defined(__ANDROID__)
+  // On G52 use the existing shared-memory vertex path. Make this decision
+  // before translator setup, buffer allocation AND selecting the cache file.
+  const std::string_view gpu(adapter.Description);
+  const auto g52 = gpu.find("Mali-G52");
+  if (g52 != std::string_view::npos &&
+      (g52 + 8 == gpu.size() || gpu[g52 + 8] < '0' || gpu[g52 + 8] > '9')) {
+    enable_dyn_vtx = false;
+    dantes::WriteBootDiagnosticLine("Native Mali-G52 shared vertex path");
+  }
+#endif
 #if defined(DANTESINFERNO_NATIVE_RENDERER)
   rex::graphics::SetDanteDynamicVtxSlotEnabled(enable_dyn_vtx);
 #endif
@@ -2582,13 +2604,15 @@ void SetButtonGlyphBindingsSource(std::function<KeyBindings()> source) {
 // Swap(pFrontBuffer, ...): present the native texture resolved to the front buffer.
 void UpdateRenderScale(const uint8_t* base) {
   double aspect_setting = rex::cvar::Query<double>("ultrawide_target_aspect");
+  bool letterbox = rex::cvar::Query<bool>("present_letterbox");
   bool auto_resolution = REXCVAR_GET(dante_resolution) == "auto";
   bool window_changed =
       auto_resolution && g_window &&
       (g_window->GetActualPhysicalWidth() != g_scale_window_width ||
        g_window->GetActualPhysicalHeight() != g_scale_window_height);
   if (REXCVAR_GET(dante_resolution) == g_scale_resolution &&
-      aspect_setting == g_scale_aspect_setting && !window_changed) {
+      aspect_setting == g_scale_aspect_setting &&
+      letterbox == g_scale_letterbox && !window_changed) {
     return;
   }
   if (aspect_setting != g_scale_aspect_setting) g_requested_aspect = aspect_setting;
@@ -2891,7 +2915,7 @@ void AfterSwap(const CallArgs& a, const uint8_t* base, bool log_next_frame) {
   // Persist new pipelines asynchronously on a low-priority thread (zero flash I/O stalls on render thread).
   if (g_render_stats.pipelines_created != g_pso_cache_saved_pipelines.load(std::memory_order_relaxed) &&
       std::chrono::steady_clock::now() - g_pso_cache_saved_time >
-          std::chrono::seconds(g_pso_cache_saved_pipelines.load(std::memory_order_relaxed) ? 20 : 10)) {
+          std::chrono::seconds(g_pso_cache_saved_pipelines.load(std::memory_order_relaxed) ? 20 : 5)) {
     SavePsoCacheAsyncLocked(true);
   }
   RequestOverlayFrame();

@@ -3,13 +3,20 @@
 
 namespace dantes::vertical {
 
-// Zero means the two original display modes. Only the explicit Ver+ preset
-// sends a narrower physical aspect. Changing settings may occur on the UI thread.
+// Ver+ protects the original shape of 2D layers. Full 4:3 explicitly fills
+// the same viewport for the camera, UI and movies, including on Xenos.
 inline std::atomic<float> target{0.0f};
+inline std::atomic<bool> full_frame{false};
 
-inline void Configure(double aspect, bool native) noexcept {
-  target.store(native && aspect >= 1.0 && aspect < 1.77 ? static_cast<float>(aspect) : 0.0f,
-               std::memory_order_relaxed);
+inline void Configure(double aspect, bool native, bool fill43 = false) noexcept {
+  const bool full = fill43 && aspect >= 1.30 && aspect <= 1.37;
+  full_frame.store(full, std::memory_order_relaxed);
+  target.store((native || full) && aspect >= 1.0 && aspect < 1.77
+                   ? static_cast<float>(aspect) : 0.0f, std::memory_order_relaxed);
+}
+
+inline bool FullFrame() noexcept {
+  return full_frame.load(std::memory_order_relaxed);
 }
 
 inline double ProjectionAspect(double original) noexcept {
@@ -20,7 +27,7 @@ inline double ProjectionAspect(double original) noexcept {
 
 inline float FlatContentScale() noexcept {
   const float physical = target.load(std::memory_order_relaxed);
-  return physical > 0.0f ? physical * (9.0f / 16.0f) : 1.0f;
+  return physical > 0.0f && !FullFrame() ? physical * (9.0f / 16.0f) : 1.0f;
 }
 
 }  // namespace dantes::vertical

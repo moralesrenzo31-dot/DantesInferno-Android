@@ -228,8 +228,16 @@ PipelineKey HostPipelineKey(PipelineKey key) {
     key.depth_func = dl::COMPARISON_FUNC_ALWAYS;
   }
   for (uint32_t i = 0; i < 4; ++i) {
+    if (i >= key.color_count) {
+      key.color_mask &= ~(0xFu << (4u * i));
+      key.color_format[i] = 0;
+    }
     if (!(key.color_mask & (0xFu << (4u * i)))) key.blend[i] = 0;
   }
+  // CreatePso copies the front stencil ops to the back when bit 7 is off.
+  // Discard ignored bits in both warmup and live keys, never in guest state.
+  if (!(key.stencil_control & 0x80u)) key.stencil_control &= 0x000FFFFFu;
+  if (!key.stencil_control) key.stencil_masks = 0;
   if (key.depth_bias_slope == 0x80000000u) key.depth_bias_slope = 0; // -0.0f
 #endif
   return key;
@@ -456,6 +464,8 @@ struct DrawRenderer::Impl {
   float flat_content_scale = 1.0f;
   bool has_centered_layer = false;
   bool has_world_geometry = false;
+  uint32_t world_depth_draws = 0;
+  unsigned flat_transition = 0;
 #endif
   bool cached_present_letterbox = false;
   bool cached_low_end_effects = false;
@@ -2106,7 +2116,12 @@ bool DrawRenderer::DrawUnchecked(const rg::RegisterFile& regs, const TranslatedS
   if (vertical_scale < 1.0f) {
     m.has_centered_layer |= vertical_flat;
     // HUD draws during gameplay must never crop the world above or below them.
-    m.has_world_geometry |= !vertical_flat && key.depth_enable && key.depth_write;
+    // Shadow and auxiliary passes can continue behind a paused 16:9 menu.
+    if (!vertical_flat && !targets.shadow_map && targets.width == 1280 &&
+        targets.height == 720 && key.depth_enable && key.depth_write) {
+      m.has_world_geometry = true;
+      ++m.world_depth_draws;
+    }
   }
 #else
   constexpr bool vertical_flat = false;
@@ -2260,8 +2275,14 @@ void DrawRenderer::LogStats() {
 
 float DrawRenderer::ConsumeFlatScale() noexcept {
 #if defined(__ANDROID__)
-  const float scale = impl_->has_centered_layer && !impl_->has_world_geometry
-                          ? impl_->flat_content_scale : 1.0f;
+  // Carry the mask for at most two mixed swaps on a fade, and only after
+  // a flat frame. A world-only frame or regular gameplay cancels it at once.
+  const bool flat = impl_->has_centered_layer && !impl_->has_world_geometry;
+  const bool fade = !flat && impl_->has_centered_layer && impl_->world_depth_draws <= 2 &&
+                    impl_->flat_transition != 0;
+  impl_->flat_transition = flat ? 2u : (fade ? impl_->flat_transition - 1u : 0u);
+  const float scale = flat || fade ? impl_->flat_content_scale : 1.0f;
+  impl_->world_depth_draws = 0;
   impl_->has_centered_layer = impl_->has_world_geometry = false;
   return scale;
 #else

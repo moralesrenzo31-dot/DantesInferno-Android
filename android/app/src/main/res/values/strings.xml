@@ -246,6 +246,8 @@
     <string name="label_game_language">In-Game Language:</string>
     <string name="desc_game_language">Sets the Xbox 360 language inside the game. PT-BR translation patches (such as Tokyo Games / XEX Brasil RGH) replace the EN or ES slot and are auto-detected (Base 1.0 &amp; TU2 supported).</string>
     <string name="label_aspect_ratio">Aspect Ratio:</string>
+    <string name="aspect_full_43">4:3 · Full screen</string>
+    <string name="desc_full_43">Full screen fills the 4:3 display in gameplay, menus and movies. 16:9 artwork looks narrower. Ver+ keeps its original proportions.</string>
     <string name="desc_aspect_ratio">Ver+ shows more above and below on 4:3 screens in Native mode. Xenos keeps 16:9.</string>
     <string name="label_touch_camera_swipe">Swipe to Move Camera</string>
     <string name="desc_touch_camera_swipe">Rotate the camera by swiping on the right side of the screen.</string>

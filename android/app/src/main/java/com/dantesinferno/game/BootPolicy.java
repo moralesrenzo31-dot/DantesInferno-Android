@@ -108,9 +108,24 @@ final class BootPolicy {
         }
     }
 
+    // Preserve the indices of every existing preset, including Ver+ (2).
+    static final int FULL_4_3 = 3;
+
+    static boolean supportsFull43(int width, int height) {
+        if (width <= 0 || height <= 0) return false;
+        // Allow small differences from 4:3 caused by panel rounding and insets.
+        double ratio = (double) Math.max(width, height) / Math.min(width, height);
+        return ratio >= 1.30 && ratio <= 1.37;
+    }
+
+    static boolean fillsScreen(int mode) {
+        return mode == 0 || mode == FULL_4_3;
+    }
+
     static double displayAspect(int mode, int width, int height, boolean nativeRenderer) {
         if (width <= 0 || height <= 0) return 0;
         double ratio = (double) Math.max(width, height) / Math.min(width, height);
+        if (mode == FULL_4_3) return supportsFull43(width, height) ? ratio : 0;
         if (mode == 2) return nativeRenderer && ratio < 1.77 ? ratio : 0;
         return mode == 0 ? (ratio > 1.79 ? ratio : 2.15) : 0;
     }

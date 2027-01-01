@@ -1,5 +1,7 @@
 # Dante's Inferno — Port Nativo para Android (ARM64 / Vulkan)
 
+Versão para Android mantida por [@moralesrenzo31-dot](https://github.com/moralesrenzo31-dot). Ao compartilhar, inclua o [link oficial do APK e das atualizações](https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/latest). O APK não inclui os arquivos do jogo.
+
 <p align="center">
   <strong>🌐 Language / Idioma / Язык:</strong><br/>
   <a href="../README.md">🇺🇸 English</a> ·
@@ -14,7 +16,7 @@
 
 <p align="center">
   <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/latest">
-    <img src="https://img.shields.io/badge/⬇️_Baixar_Último_APK-v1.0.31_build_36_(ARM64)-B92C20?style=for-the-badge" alt="Baixar APK" />
+    <img src="https://img.shields.io/badge/⬇️_Baixar_Último_APK-v1.0.31_build_37_(ARM64)-B92C20?style=for-the-badge" alt="Baixar APK" />
   </a>
   <a href="https://github.com/moralesrenzo31-dot/DantesInferno-Android/issues/new/choose">
     <img src="https://img.shields.io/badge/🧪_Enviar_Seus_FPS-GitHub-D4A762?style=for-the-badge" alt="Enviar FPS" />
@@ -64,11 +66,11 @@ Diferente de emuladores tradicionais ou JIT, a recompilação estática traduz p
 
 ---
 
-## ✨ Novidades da `v1.0.31` (`versionCode 36`)
+## ✨ Novidades da `v1.0.31` (`versionCode 37`)
 
-**[Compilação 36](https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/tag/v1.0.31-build.36)** · Instale o APK por cima da versão atual. Corrigimos uma causa dos blocos verdes nos vídeos da TU2 e um erro que fechava o jogo ao iniciar ou carregar uma partida. Melhoramos o retorno dos controles após vídeos, o filtro de fumaça, a navegação com controle em Arquivos e as bordas no modo Nativo 4:3. Testamos no POCO F5 Pro em modo Nativo. Conte como ficou a mesma cena no seu aparelho.
+**[Compilação 37](https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/tag/v1.0.31-build.37)** · Instale o APK por cima da versão atual (preserva saves, ajustes, drivers e DLCs). Adiciona o modo opcional **4:3 · Tela cheia** apenas para telas 4:3 (`#24`, oculto em celulares `16:9`/`20:9`), corrige entrada e foco de controles externos (`#8`), registra o callback TU2 `0x822256A0` detectado em *Julgamentos de Santa Lúcia* (`#19`, `#8`) e grava em segundo plano a cada 120 ms a lista de shaders/pipelines (`pipelines.bin`) com checkpoint PSO em 5 s para preservar o pré-aquecimento nas próximas sessões (`#7`, `#4`).
 
-- **SHA-256 do APK (`dantes_inferno_arm64.apk`):** `b2efcc626e77740ab73cacf17fdb1a5fc86463bdd703689f5467df675a738de6` (`39.778.125` bytes, alinhamento ELF `16 KiB` em Base e TU2, mesma assinatura v2 para atualização sem perder dados).
+- **SHA-256 do APK (`dantes_inferno_arm64.apk`):** `7d0136d683988022c8a526f3db66c98be96f832a48d0d3c455cd07a75c9f31b9` (`39.788.753` bytes, alinhamento ELF `16 KiB` em Base e TU2, mesma assinatura v2 para atualização sem perder dados).
 - **Novo Launcher estilo console (4 idiomas), Meu Dispositivo, Backup Atômico de Saves e Diagnóstico Limpo:** guia de driver por GPU, autoconfiguração segura apenas em instalações novas (preservando ajustes e Turnip ao atualizar), backup/restauração `.zip` atômica com rollback em caso de erro e exportação limpa de diagnóstico (`DI31` + `sid=`).
 - **Correções TU2 (#4, #11, #17, #19) e recuperação de superfície/cache PSO (#18, #7, #12, #15, #16):** registra os thunks ausentes da TU2 (`0x82531488`, `0x82531470`, `0x825B4998..E0`), remove o replay inválido `sub_8295BDB8`, aceita STFS e `.zip` no instalador TU2, adiciona **Desativar patch TU2 (voltar para Base 1.0)** protegendo saves/DLCs, corrige reanexação da superfície Vulkan no Android 14 e preserva o `VkPipelineCache` no driver do sistema. Verificado no POCO F5 Pro; dispositivos externos seguem pendentes de confirmação.
 
