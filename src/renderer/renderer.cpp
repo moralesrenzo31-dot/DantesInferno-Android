@@ -1,4 +1,6 @@
 #include "renderer.h"
+#include "android_render_scale.h"
+#include "../android_vertical_aspect.h"
 #include "path_util.h"
 
 #include "button_glyphs.h"
@@ -238,6 +240,7 @@ struct ResolveTarget {
   // Depth resolves (k_24_8) the game also samples as k_8_8_8_8: the guest
   // memory holds the raw D24S8 words, so those reads get this RGBA8 copy
   // (R = stencil, G / B / A = depth bits 0:7 / 8:15 / 16:23).
+  uint64_t last_copy = 0, bits_copy = 0;
   uint64_t depth_bits_last_used_frame = UINT64_MAX;
   dl::RefCntAutoPtr<dl::ITexture> depth_bits;
 };
@@ -300,16 +303,10 @@ struct RenderScale {
 // and renders anamorphically to fill the full box without letterboxing.
 RenderScale ComputeRenderScale(rex::ui::Window* window, double aspect) {
 #if defined(__ANDROID__)
-  // Stock ReXGlue v0.10.0 SpirvShaderTranslator compiles shaders for exact integer 1x1
-  // draw resolution (1280x720) — it has no SetDynamicDrawResolutionScale. Scaling render
-  // targets fractionally (e.g. 1.25x1.0 for 20:9 or 1.875x1.5 for 1080p) shifts gl_FragCoord
-  // (vPos) and unnormalized fetches, breaking deferred lighting, shadows, bloom, and fog.
-  // Keep exact 1x1 targets while UltrawideAspectHook/UltrawideXScaleHook widen the 3D FOV
-  // and PresentTexture blits edge-to-edge (letterbox=false) across the swapchain.
+  // Uniform scaling only. Projection, UI and display aspect remain independent.
   (void)window;
   RenderScale scale;
-  scale.x = 1.0f;
-  scale.y = 1.0f;
+  scale.x = scale.y = dantes::android_scale::active;
   scale.display_aspect = (aspect > 0.0) ? aspect : (16.0 / 9.0);
   return scale;
 #else
@@ -403,6 +400,7 @@ Scale ShadowMapScale() {
   return {s, s};
 }
 std::unordered_map<ResolveTargetKey, ResolveTarget, ResolveTargetKeyHash> g_resolve_targets;
+uint64_t g_copy_serial = 0;
 std::set<uint64_t> g_reported_conversions;
 std::unique_ptr<ShaderCache> g_shader_cache;
 // Recorded shaders and pipelines installed next to the exe.
@@ -649,6 +647,7 @@ ResolveTarget* GetResolveTarget(uint32_t address, uint32_t width, uint32_t heigh
   ForgetTextureViews(t.depth_bits);
   t.texture.Release();
   t.depth_bits.Release();
+  t.last_copy = t.bits_copy = 0;
   t.staging.Release();
   t.readback_fence = 0;
   g_device->RenderDevice()->CreateTexture(desc, nullptr, &t.texture);
@@ -785,10 +784,10 @@ void main() {
 }
 )";
 
-void CopyDepthBits(RenderTarget& depth, dl::ITexture* dest, uint32_t x1, uint32_t y1, uint32_t x2,
+bool CopyDepthBits(RenderTarget& depth, dl::ITexture* dest, uint32_t x1, uint32_t y1, uint32_t x2,
                    uint32_t y2, uint32_t dst_x, uint32_t dst_y) {
   DepthPass& d = g_depth_bits;
-  if (!EnsureDepthPass(d, "DepthBits", kDepthBitsPS, dl::TEX_FORMAT_RGBA8_UNORM)) return;
+  if (!EnsureDepthPass(d, "DepthBits", kDepthBitsPS, dl::TEX_FORMAT_RGBA8_UNORM)) return false;
   if (!depth.stencil_view) {
     dl::TextureViewDesc view;
     view.ViewType = dl::TEXTURE_VIEW_SHADER_RESOURCE;
@@ -796,12 +795,13 @@ void CopyDepthBits(RenderTarget& depth, dl::ITexture* dest, uint32_t x1, uint32_
                       ? dl::TEX_FORMAT_X24_TYPELESS_G8_UINT
                       : dl::TEX_FORMAT_X32_TYPELESS_G8X24_UINT;
     depth.texture->CreateView(view, &depth.stencil_view);
-    if (!depth.stencil_view) return;
+    if (!depth.stencil_view) return false;
   }
   d.srb->GetVariableByName(dl::SHADER_TYPE_PIXEL, "g_Depth")
       ->Set(depth.texture->GetDefaultView(dl::TEXTURE_VIEW_SHADER_RESOURCE));
   d.srb->GetVariableByName(dl::SHADER_TYPE_PIXEL, "g_Stencil")->Set(depth.stencil_view);
   RunDepthPass(d, dest, x1, y1, x2, y2, dst_x, dst_y);
+  return true;
 }
 
 // TU0 sub_825138A0 updates the clear rectangle with the current viewport.
@@ -1913,6 +1913,10 @@ bool Start(rex::ui::Window* window, const std::filesystem::path& cache_dir, std:
   REXLOG_INFO("DanteDevice: depth buffers {}",
               g_use_d24_depth ? "D24S8" : "D32S8 (no 24-bit depth on this GPU or forced)");
   Scale target_scale{g_scale_x, g_scale_y};
+#if defined(__ANDROID__)
+  dantes::WriteBootDiagnosticLine(fmt::format("Native internal={}x{} outputAspect={:.3f}",
+      target_scale.HostX(1280), target_scale.HostY(720), scale.display_aspect));
+#endif
   REXLOG_INFO("DanteDevice: resolution scale {:.3f} x {:.3f} ({}x{}, display aspect {:.4f}, letterbox={})",
               g_scale_x, g_scale_y, target_scale.HostX(1280), target_scale.HostY(720),
               scale.display_aspect, letterbox);
@@ -1940,6 +1944,22 @@ bool Start(rex::ui::Window* window, const std::filesystem::path& cache_dir, std:
       [](uint32_t address, uint32_t width, uint32_t height, uint32_t format,
          bool& rb_swap) -> dl::ITexture* {
         auto it = g_resolve_targets.find(ResolveTargetKey{address, width, height, format});
+#if defined(__ANDROID__)
+        // On Ver+ a fullscreen effect may read packed D24S8 via RGBA at an
+        // address previously used by color. Use the newest complete copy.
+        if (format == uint32_t(rex::graphics::xenos::TextureFormat::k_8_8_8_8) &&
+            width == 1280 && height == 720 && dantes::vertical::FlatContentScale() < 1.0f) {
+          auto d = g_resolve_targets.find(ResolveTargetKey{address, width, height,
+              uint32_t(rex::graphics::xenos::TextureFormat::k_24_8)});
+          if (d != g_resolve_targets.end() && d->second.bits_copy != 0 &&
+              d->second.bits_copy == d->second.last_copy &&
+              (it == g_resolve_targets.end() || d->second.last_copy > it->second.last_copy)) {
+            d->second.depth_bits_last_used_frame = g_frame;
+            rb_swap = false;
+            return d->second.depth_bits.RawPtr();
+          }
+        }
+#endif
         if (it != g_resolve_targets.end()) {
           rb_swap = it->second.rb_swap;
           return it->second.texture.RawPtr();
@@ -1970,24 +1990,29 @@ bool Start(rex::ui::Window* window, const std::filesystem::path& cache_dir, std:
     return g_mod_loader ? g_mod_loader->Replace(hash, loaded) : nullptr;
   }, [](uint64_t hash) { return g_mod_loader || ButtonGlyphs::NeedsLargeMip(hash); });
   bool completed_warmup = false;
+  bool retry_list = false;
   if (!cache_dir.empty()) {
     std::error_code ec;
     g_startup_marker = cache_dir / "dante" / "startup.lock";
     std::filesystem::create_directories(g_startup_marker.parent_path(), ec);
     g_safe_start = std::filesystem::exists(g_startup_marker, ec);
     if (g_safe_start) {
-      // An empty marker (including legacy builds) remains fail-safe. Only
-      // trust the portable list if the last warmup demonstrably completed.
+      // Empty means interrupted before the first draw. Allow one single-worker
+      // retry for small portable lists, never the suspect driver binary. An R
+      // marker survives repeated launch failures until a successful frame run.
       if (std::FILE* f = path_util::Open(g_startup_marker, "rb")) {
-        completed_warmup = std::fgetc(f) == 'W' && std::fgetc(f) == EOF && !std::ferror(f);
+        const int phase = std::fgetc(f);
+        retry_list = phase == EOF && std::feof(f) && !std::ferror(f);
+        completed_warmup = phase == 'W' && std::fgetc(f) == EOF && !std::ferror(f);
         std::fclose(f);
       }
       REXLOG_WARN("DanteDevice: previous start incomplete; bypassing driver cache");
     }
     if (std::FILE* f = path_util::Open(g_startup_marker, "wb")) {
-      if (std::fclose(f) != 0) completed_warmup = false;
+      const bool marked = !g_safe_start || std::fputc('R', f) == 'R';
+      if (std::fclose(f) != 0 || !marked) completed_warmup = retry_list = false;
     } else {
-      completed_warmup = false;
+      completed_warmup = retry_list = false;
     }
     // The list installed with the game, then what this player's runs added.
     g_pipeline_storage =
@@ -2026,7 +2051,11 @@ bool Start(rex::ui::Window* window, const std::filesystem::path& cache_dir, std:
   dantes::WriteBootDiagnosticLine(fmt::format("Native warmup safe={} stored={} shaders={}",
       g_safe_start, g_pipeline_storage ? g_pipeline_storage->pipelines().size() : 0,
       g_pipeline_storage ? g_pipeline_storage->shaders().size() : 0));
-  if (!g_safe_start || completed_warmup) {
+  const bool bounded_retry = retry_list && g_pipeline_storage &&
+      !g_pipeline_storage->pipelines().empty() &&
+      g_pipeline_storage->pipelines().size() <= 512 &&
+      g_pipeline_storage->shaders().size() <= 512;
+  if (!g_safe_start || completed_warmup || bounded_retry) {
     if (g_safe_start)
       dantes::WriteBootDiagnosticLine("Native warmup portable only, serial recovery");
     StartPrecompile();
@@ -2376,9 +2405,13 @@ void AfterResolve(const CallArgs& a, const uint8_t* base, uint8_t clear_stencil)
     if (t && !from_depth && t->format == rt->format) {
       x2 = std::min({x2, rt->width, x1 + (t->width - std::min(dst_x, t->width))});
       y2 = std::min({y2, rt->height, y1 + (t->height - std::min(dst_y, t->height))});
-      if (x2 > x1 && y2 > y1) {
-        dl::Box box(rt->scale.HostX(x1), rt->scale.HostX(x2), rt->scale.HostY(y1),
-                    rt->scale.HostY(y2));
+      const uint32_t xe = dantes::android_scale::ClipEnd(rt->scale.HostX(x1), rt->scale.HostX(x2),
+          t->scale.HostX(dst_x), t->texture->GetDesc().Width);
+      const uint32_t ye = dantes::android_scale::ClipEnd(rt->scale.HostY(y1), rt->scale.HostY(y2),
+          t->scale.HostY(dst_y), t->texture->GetDesc().Height);
+      if (xe > rt->scale.HostX(x1) && ye > rt->scale.HostY(y1)) {
+        dl::Box box(rt->scale.HostX(x1), xe, rt->scale.HostY(y1),
+                    ye);
         dl::CopyTextureAttribs copy(rt->texture, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION,
                                     t->texture, dl::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         copy.pSrcBox = &box;
@@ -2389,6 +2422,7 @@ void AfterResolve(const CallArgs& a, const uint8_t* base, uint8_t clear_stencil)
         g_device->Context()->SetRenderTargets(0, nullptr, nullptr,
                                               dl::RESOURCE_STATE_TRANSITION_MODE_NONE);
         g_device->Context()->CopyTexture(copy);
+        t->last_copy = ++g_copy_serial;
         t->rb_swap = rb_swap;
         if (g_texture_cache) g_texture_cache->NotifyResolve();
         result = rb_swap ? "copied(rb swap)" : "copied";
@@ -2400,15 +2434,24 @@ void AfterResolve(const CallArgs& a, const uint8_t* base, uint8_t clear_stencil)
     } else if (t && from_depth && t->format == dl::TEX_FORMAT_R32_FLOAT) {
       x2 = std::min({x2, rt->width, x1 + (t->width - std::min(dst_x, t->width))});
       y2 = std::min({y2, rt->height, y1 + (t->height - std::min(dst_y, t->height))});
-      if (x2 > x1 && y2 > y1) {
-        CopyDepth(*rt, *t, rt->scale.HostX(x1), rt->scale.HostY(y1), rt->scale.HostX(x2),
-                  rt->scale.HostY(y2), t->scale.HostX(dst_x), t->scale.HostY(dst_y));
+      const uint32_t xe = dantes::android_scale::ClipEnd(rt->scale.HostX(x1), rt->scale.HostX(x2),
+          t->scale.HostX(dst_x), t->texture->GetDesc().Width);
+      const uint32_t ye = dantes::android_scale::ClipEnd(rt->scale.HostY(y1), rt->scale.HostY(y2),
+          t->scale.HostY(dst_y), t->texture->GetDesc().Height);
+      if (xe > rt->scale.HostX(x1) && ye > rt->scale.HostY(y1)) {
+        CopyDepth(*rt, *t, rt->scale.HostX(x1), rt->scale.HostY(y1), xe,
+                  ye, t->scale.HostX(dst_x), t->scale.HostY(dst_y));
         if (g_texture_cache) g_texture_cache->NotifyResolve();
         result = "depth-copied";
         ++g_resolve_depth;
-        const bool depth_bits_active =
-            t->depth_bits_last_used_frame != UINT64_MAX &&
-            g_frame <= t->depth_bits_last_used_frame + 60u;
+        t->last_copy = ++g_copy_serial;
+        const bool ver_plus_depth = width == 1280 && height == 720 &&
+            guest_format == uint32_t(rex::graphics::xenos::TextureFormat::k_24_8) &&
+            !volume_depth && !dst_x && !dst_y && !x1 && !y1 && x2 == width && y2 == height &&
+            dantes::vertical::FlatContentScale() < 1.0f;
+        const bool depth_bits_active = ver_plus_depth ||
+            (t->depth_bits_last_used_frame != UINT64_MAX &&
+             g_frame <= t->depth_bits_last_used_frame + 60u);
         if (depth_bits_active && !rt->guest_float_depth) {
           const auto& desc = t->texture->GetDesc();
           if (!t->depth_bits) {
@@ -2423,9 +2466,10 @@ void AfterResolve(const CallArgs& a, const uint8_t* base, uint8_t clear_stencil)
             if (t->depth_bits) ClearNewTexture(t->depth_bits, false);
           }
           if (t->depth_bits) {
-            CopyDepthBits(*rt, t->depth_bits, rt->scale.HostX(x1), rt->scale.HostY(y1),
-                          rt->scale.HostX(x2), rt->scale.HostY(y2), t->scale.HostX(dst_x),
-                          t->scale.HostY(dst_y));
+            if (CopyDepthBits(*rt, t->depth_bits, rt->scale.HostX(x1), rt->scale.HostY(y1),
+                              xe, ye, t->scale.HostX(dst_x), t->scale.HostY(dst_y))) {
+              t->bits_copy = ver_plus_depth ? t->last_copy : 0;
+            }
           }
         }
       } else {

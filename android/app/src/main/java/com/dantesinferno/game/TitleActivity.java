@@ -593,7 +593,8 @@ public class TitleActivity extends AppCompatActivity {
         // Active pipeline summary: e.g. "1280 × 720 · 60 FPS · NATIVO · VULKAN DEL SISTEMA"
         int edge = GamePerformance.outputShortEdge(GameConfigManager.getResolutionScaleIdx(this));
         String resLabel;
-        if (edge == 540) resLabel = "960 × 540";
+        if (edge == 360) resLabel = "640 × 360";
+        else if (edge == 540) resLabel = "960 × 540";
         else if (edge == 1080) resLabel = "1920 × 1080";
         else if (edge == 720) resLabel = "1280 × 720";
         else resLabel = getString(R.string.native_output).toUpperCase(Locale.getDefault());

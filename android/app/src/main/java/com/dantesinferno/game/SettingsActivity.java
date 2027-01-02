@@ -284,6 +284,16 @@ public class SettingsActivity extends AppCompatActivity {
                     refreshHeaderPill();
                 });
 
+        addToggleRow(
+                getString(R.string.opt_reduce_540),
+                GameConfigManager.reduceNative540(this),
+                getString(R.string.desc_reduce_540),
+                enabled -> {
+                    GameConfigManager.setReduceNative540(this, enabled);
+                    DeviceAdvisor.markUserCustomized(this);
+                    refreshHeaderPill();
+                });
+
         addCycleRow(
                 getString(R.string.opt_fps_target),
                 getResources().getStringArray(R.array.fps_limit_options),

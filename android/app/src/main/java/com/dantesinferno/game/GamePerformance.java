@@ -206,6 +206,7 @@ final class GamePerformance {
             case 1: return 1080;
             case 2: return 0; // Match the window.
             case 3: return 540;
+            case 4: return 360;
             default: return 720;
         }
     }

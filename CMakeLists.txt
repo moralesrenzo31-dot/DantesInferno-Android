@@ -115,6 +115,17 @@ if(ANDROID)
                          "${CMAKE_BINARY_DIR}/diligent-core" EXCLUDE_FROM_ALL)
 
         set(REXSRC "${CMAKE_CURRENT_SOURCE_DIR}/thirdparty/rexglue-sdk-src")
+        # Use a private copy of two translator units. Other targets and the
+        # stock Xenos runtime continue to use the SDK as installed.
+        find_package(Python3 REQUIRED COMPONENTS Interpreter)
+        set(scale_script "${CMAKE_CURRENT_SOURCE_DIR}/tools/android_small_targets.py")
+        set(scale_source "${REXSRC}/src/graphics/pipeline/shader")
+        set(scale_out "${CMAKE_CURRENT_BINARY_DIR}/small_targets")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+            "${scale_script}" "${scale_source}/spirv_translator.cpp"
+            "${scale_source}/spirv_translator_fetch.cpp")
+        execute_process(COMMAND "${Python3_EXECUTABLE}" "${scale_script}"
+                        "${scale_source}" "${scale_out}" COMMAND_ERROR_IS_FATAL ANY)
         set(DANTE_SHADER_XLATE_SOURCES
             ${REXSRC}/src/graphics/flags.cpp
             ${REXSRC}/src/graphics/register_file.cpp
@@ -128,9 +139,9 @@ if(ANDROID)
             ${REXSRC}/src/graphics/pipeline/shader/translator_disasm.cpp
             ${REXSRC}/src/graphics/pipeline/shader/spirv_builder.cpp
             ${REXSRC}/src/graphics/pipeline/shader/spirv.cpp
-            ${REXSRC}/src/graphics/pipeline/shader/spirv_translator.cpp
+            "${scale_out}/spirv_translator.cpp"
             ${REXSRC}/src/graphics/pipeline/shader/spirv_translator_alu.cpp
-            ${REXSRC}/src/graphics/pipeline/shader/spirv_translator_fetch.cpp
+            "${scale_out}/spirv_translator_fetch.cpp"
             ${REXSRC}/src/graphics/pipeline/shader/spirv_translator_memexport.cpp
             ${REXSRC}/src/graphics/pipeline/shader/spirv_translator_rb.cpp
         )

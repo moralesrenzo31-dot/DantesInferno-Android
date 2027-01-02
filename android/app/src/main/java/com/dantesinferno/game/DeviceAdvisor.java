@@ -72,7 +72,7 @@ public final class DeviceAdvisor {
         public final int sdkInt;
         public final boolean hasVulkan11;
         public final int rendererMode;        // RendererPolicy.NATIVE or RendererPolicy.XENOS
-        public final int resolutionScaleIdx;  // 0=720p, 1=1080p, 3=540p
+        public final int resolutionScaleIdx;  // 0=720p, 1=1080p, 2=window, 3=540p, 4=360p
         public final int perfProfileIdx;      // 0=Balanced, 1=Quality
         public final int fpsModeIdx;          // GamePerformance.FPS_MODE_*
         public final boolean lowEndEffects;
@@ -181,6 +181,17 @@ public final class DeviceAdvisor {
 
         boolean lowRam = hw.totalRamMb > 0 && hw.totalRamMb < 5200;
 
+        // Moto G51 5G reports about 3.4 GiB usable and may report SM4350.
+        // Limit this recommendation to the tested family. Manual settings
+        // survive upgrades. Only initial setup or explicit auto-config uses it.
+        if (hw.hasVulkan11 && hw.totalRamMb >= 3000 && lowRam &&
+                gpuId.contains("adreno619") &&
+                (combined.contains("sm4350") || deviceTitle.toLowerCase(Locale.ROOT).contains("g51"))) {
+            return new Recommendation(
+                    Tier.EXPERIMENTAL, deviceTitle, chipLabel, gpu, hw.totalRamMb, hw.sdkInt, true,
+                    RendererPolicy.NATIVE, 4, 0, GamePerformance.FPS_MODE_30,
+                    true, false, false, TurnipAdvice.OPTIONAL_COMPAT, "Mesa Turnip A6xx", false);
+        }
         if (!hw.hasVulkan11 || (hw.totalRamMb > 0 && hw.totalRamMb < 3500) || isAdrenoLow) {
             return new Recommendation(
                     Tier.UNSUPPORTED, deviceTitle, chipLabel, gpu, hw.totalRamMb, hw.sdkInt, hw.hasVulkan11,

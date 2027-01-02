@@ -85,6 +85,7 @@
         <item>1080p</item>
         <item>Screen size</item>
         <item>540p</item>
+        <item>360p</item>
     </string-array>
     <string-array name="present_effect_options">
         <item>Bilinear</item>
@@ -179,7 +180,9 @@
     <string name="label_fps_opacity">FPS Counter Opacity:</string>
     <string name="section_graphics_vulkan">GRAPHICS SETTINGS (VULKAN)</string>
     <string name="label_resolution_scale">Resolution Scale:</string>
-    <string name="desc_resolution_scale">Limits the short edge of the game image. Touch controls stay at native screen resolution.</string>
+    <string name="opt_reduce_540">Reduce 540p GPU load</string>
+    <string name="desc_reduce_540">Native only. Draw at 960 × 540 instead of scaling down the final image. Turn off if effects look wrong. Restart to apply.</string>
+    <string name="desc_resolution_scale">360p draws at 640 × 360 in Native. Touch controls stay sharp. Restart the game to apply.</string>
     <string name="label_present_effect">Post-Processing Filter:</string>
     <string name="desc_present_effect">Bilinear scaling or FXAA smoothing.</string>
     <string name="label_anisotropic">Anisotropic Filtering (Textures):</string>
@@ -228,7 +231,7 @@
 
     <string name="section_perf_profile">PERFORMANCE &amp; LANGUAGE</string>
     <string name="label_perf_profile">Performance Profile:</string>
-    <string name="desc_perf_profile">Balanced outputs at 720p and Quality at 1080p. Both keep async shaders and lightweight filtering enabled.</string>
+    <string name="desc_perf_profile">Balanced uses 720p and Quality uses 1080p. At 360p or 540p, your resolution and FPS limit stay in place.</string>
     <string name="label_fps_limit">FPS Target &amp; Thermal Guard:</string>
     <string name="desc_fps_limit">Auto targets 60 FPS and drops to 40 under sustained load or moderate heat, or 30 under heavy heat. On 90 Hz screens it prioritizes 45 FPS.</string>
     <string-array name="fps_limit_options">

@@ -4,6 +4,18 @@ All notable releases of the **Dante's Inferno Native Android ARM64 Port** (Launc
 
 ---
 
+## [v1.0.31 · Build 39](https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/tag/v1.0.31-build.39)
+
+- **Native resolution (#12, #30)** — 360p draws at 640 × 360. The optional **Reduce 540p GPU load** switch draws at 960 × 540. Recovery mode retains the previous internal scale. The quick presets now respect a selected 360p or 540p resolution and frame limit.
+- **Moto G51 (#30)** — recommend Native, system Vulkan, 360p, light effects and 30 FPS on the reported low-memory Adreno 619 configuration. Existing manual settings are preserved.
+- **Startup (#7, #12, #18)** — wait for pending graphics preparation before the game clock starts. After an interrupted start, allow one single-worker retry of a small saved draw list while bypassing the suspect driver cache.
+- **Cutscenes and effects (#6, #31)** — handle a missing TU2 cutscene state check and prefer a newer complete depth image over stale color data in 4:3 Ver+.
+- **Diagnostics (#19)** — retain startup milestones for matching Android exit reports across retries. The black screen in Trials of St. Lucia still needs confirmation. No changes to DLC, saves or online services.
+- **Testing** — tested on POCO F5 Pro in Native mode. Please confirm results on other devices, especially cutscene transitions, 4:3 fog and sustained frame rates.
+- ARM64 APK · 39,816,373 bytes · SHA-256 `405581953930a2e6a897a4dc9b6ed0ac6c2429fa0a0407ca3043fea5388d7194`
+
+---
+
 ## [v1.0.31 · Build 38](https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/tag/v1.0.31-build.38)
 
 - **Native Ver+ (#24)** — recognize additional video plane formats and menu backgrounds over live 3D. Keep the mask on repeated frames. Original, Full screen, 16:9 and 20:9 settings remain available as before.

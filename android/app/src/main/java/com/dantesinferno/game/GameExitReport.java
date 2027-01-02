@@ -66,6 +66,41 @@ final class GameExitReport {
                 nativeRenderer, false, edge, profile);
     }
 
+    // A later, successful retry overwrites last_boot.log. Keep only the
+    // milestones from the matching failed attempt. Never copy log text,
+    // filesystem paths or unrelated launches into the exit report.
+    static String bootStages(File file, String session) {
+        if (!session.startsWith("DI31 sid=") || !isKnownSummary(session)) return "";
+        String marker = session.split(" ")[1];
+        if (marker.equals("sid=00000000")) return "";
+        try {
+            if (!file.isFile() || file.length() > 512 * 1024) return "";
+            try (java.io.BufferedReader in = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(new java.io.FileInputStream(file), StandardCharsets.UTF_8))) {
+                boolean match = false, init = false, warm = false, resumed = false;
+                boolean shown = false, listener = false;
+                int callbacks = 0;
+                for (String line; (line = in.readLine()) != null;) {
+                    if (line.startsWith("Boot start:")) {
+                        if (match || !line.startsWith("Boot start: " + marker + " ")) return "";
+                        match = true;
+                    } else if (match) {
+                        init |= line.startsWith("OnInitialize: SUCCESS");
+                        warm |= line.startsWith("Native warmup returned ") && line.contains("cancelled=false");
+                        resumed |= line.startsWith("Guest resume status=00000000");
+                        shown |= line.startsWith("Frame check guest+present ");
+                        listener |= line.startsWith("TU2 load listener registered");
+                        if (line.startsWith("TU2 callback 822256A0 dispatched #")) callbacks++;
+                    }
+                }
+                return match ? "Exit boot stages: init=" + init + " warm=" + warm + " resumed=" + resumed
+                        + " presented=" + shown + " listener=" + listener + " callbacksLogged=" + callbacks + "\n" : "";
+            }
+        } catch (java.io.IOException | SecurityException ignored) {
+            return "";
+        }
+    }
+
     @android.annotation.TargetApi(30)
     private static void readLastExit(Context app) throws java.io.IOException {
         ActivityManager am = app.getSystemService(ActivityManager.class);
@@ -90,7 +125,18 @@ final class GameExitReport {
                     + " api=" + Build.VERSION.SDK_INT + "\n";
             File dir = new File(GameConfigManager.getStorageDir(app), "logs");
             if (!dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory()) return;
-            AtomicFile file = new AtomicFile(new File(dir, "last_abnormal_exit.log"));
+            File previous = new File(dir, "last_abnormal_exit.log");
+            String stages = bootStages(new File(dir, "last_boot.log"), session);
+            if (stages.isEmpty() && previous.isFile()) {
+                // Retain the matched milestone summary across further retries.
+                try (java.io.BufferedReader reader = new java.io.BufferedReader(
+                        new java.io.InputStreamReader(new java.io.FileInputStream(previous), StandardCharsets.UTF_8))) {
+                    if (("Android process exit, UTC epoch ms=" + e.getTimestamp()).equals(reader.readLine())
+                            && session.equals(reader.readLine())) return;
+                } catch (java.io.IOException ignored) {}
+            }
+            report += stages;
+            AtomicFile file = new AtomicFile(previous);
             FileOutputStream stream = file.startWrite();
             try {
                 stream.write(report.getBytes(StandardCharsets.UTF_8));

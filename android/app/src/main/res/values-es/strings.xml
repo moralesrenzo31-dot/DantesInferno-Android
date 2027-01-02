@@ -112,6 +112,7 @@
         <item>1080p</item>
         <item>Pantalla completa</item>
         <item>540p</item>
+        <item>360p</item>
     </string-array>
     <string-array name="present_effect_options">
         <item>Bilineal</item>
@@ -183,7 +184,7 @@
     <string name="settings_screen_title">AJUSTES DE DANTE\'S INFERNO</string>
     <string name="section_perf_profile">RENDIMIENTO E IDIOMA</string>
     <string name="label_perf_profile">Perfil de Rendimiento:</string>
-    <string name="desc_perf_profile">Equilibrado usa salida 720p y Calidad usa salida 1080p. Ambos mantienen shaders asíncronos y filtrado ligero.</string>
+    <string name="desc_perf_profile">Equilibrado usa 720p y Calidad usa 1080p. Si eliges 360p o 540p, se conservan esa resolución y el límite de FPS.</string>
     <string name="label_fps_limit">Meta de FPS y Guardián Térmico:</string>
     <string name="desc_fps_limit">Auto busca 60 FPS y baja a 40 ante carga sostenida o calor moderado. Con calor intenso baja a 30. En 90 Hz prioriza 45 FPS.</string>
     <string-array name="fps_limit_options">
@@ -236,7 +237,9 @@
     <string name="label_fps_opacity">Opacidad del Contador FPS:</string>
     <string name="section_graphics_vulkan">GRÁFICOS VULKAN</string>
     <string name="label_resolution_scale">Escala de Resolución:</string>
-    <string name="desc_resolution_scale">Limita el lado corto de la imagen del juego. Los controles mantienen la resolución de pantalla.</string>
+    <string name="opt_reduce_540">Reducir carga en 540p</string>
+    <string name="desc_reduce_540">Solo en Nativo. Dibuja a 960 × 540 desde el inicio. Si los efectos se ven mal, desactívalo. Reinicia el juego para aplicarlo.</string>
+    <string name="desc_resolution_scale">En Nativo, 360p dibuja a 640 × 360. Los controles mantienen su nitidez. Reinicia el juego para aplicar el cambio.</string>
     <string name="label_present_effect">Filtro Post-Procesado:</string>
     <string name="desc_present_effect">Bilineal o suavizado FXAA.</string>
     <string name="label_anisotropic">Filtro Anisotrópico (Texturas):</string>

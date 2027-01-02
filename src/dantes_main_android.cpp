@@ -1,3 +1,4 @@
+#include "renderer/android_render_scale.h"
 #include <SDL3/SDL_main.h>
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_timer.h>
@@ -206,7 +207,7 @@ struct GraphicsConfig {
   int present_mode = 0;
   int anisotropic = 0; // 0 = off by default on mobile
   int perf_profile = 0; // 0 = balanced (720p mid-high), 1 = quality (1080p flagship)
-  int output_edge = 720; // 720, 1080, 540, or 0 (native display)
+  int output_edge = 720; // 360, 540, 720, 1080, or 0 (native display)
   int user_language = 5; // XLanguage: 1=EN, 3=DE, 4=FR, 5=ES, 6=IT, 9=PT, 12=RU
   double ultrawide_aspect = 0.0; // 0.0 = 16:9 letterboxed, >0 = fullscreen Hor+ aspect
   bool fifo_relaxed = true;
@@ -375,14 +376,12 @@ void ApplyGraphicsConfig() {
     rex::cvar::SetFlagByName("renderer", "dante");
     rex::cvar::SetFlagByName("gpu_host_rendering", "false");
     rex::cvar::SetFlagByName("store_shaders", "false");
-    // Keep internal render targets at exact 1x1 (1280x720) matching stock ReXGlue v0.10.0
-    // SpirvShaderTranslator (which lacks dynamic fractional draw_resolution_scale_x/y).
-    // UltrawideAspectHook/UltrawideXScaleHook handle true Hor+ 20:9 FOV, and the swapchain
-    // surface (720p / 1080p / Native via setFixedSize) blits edge-to-edge with zero distortion.
+    // The SDK's integer resolution controls stay at 1. Reduced native
+    // targets use a matching translator and do not affect the Xenos plugin.
     rex::cvar::SetFlagByName("dante_resolution", "");
     rex::cvar::SetFlagByName("dante_resolution_scale", "1");
     rex::cvar::SetFlagByName("dante_compact_particles",
-                             g_graphics_config.output_edge == 540 ? "true" : "false");
+                             (g_graphics_config.output_edge == 540 || g_graphics_config.output_edge == 360) ? "true" : "false");
     rex::cvar::SetFlagByName("dante_low_end_effects",
                              g_graphics_config.low_end_effects ? "true" : "false");
   } else {
@@ -857,8 +856,12 @@ Java_com_dantesinferno_game_MainActivity_setInternalFilesDirEnv(JNIEnv* env, jcl
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_dantesinferno_game_MainActivity_nativeSetOutputEdge(JNIEnv* /* env */, jclass /* clazz */, jint edge) {
+Java_com_dantesinferno_game_MainActivity_nativeSetOutputEdge(JNIEnv* /* env */, jclass /* clazz */, jint edge,
+                                                               jboolean reduce540, jboolean rescue) {
   g_graphics_config.output_edge = edge;
+  // Called once per game process before native graphics initialization.
+  dantes::android_scale::active = dantes::android_scale::Select(
+      edge, reduce540 == JNI_TRUE, g_graphics_config.use_native_renderer, rescue == JNI_TRUE);
   MAIN_LOGI("JNI: nativeSetOutputEdge -> %d", edge);
 }
 

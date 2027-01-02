@@ -14,7 +14,7 @@ android {
         targetSdk = 34
         // versionCode is injected by CI as github.run_number via -PversionCode=<N>.
         // Local/manual builds increment versionCode on every release install.
-        versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 38
+        versionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 39
         versionName = "1.0.31"
 
         ndk {

@@ -42,7 +42,7 @@ final class DiagnosticExporter {
     static String buildSanitizedReport(Context context) {
         StringBuilder sb = new StringBuilder(4096);
         String versionName = "1.0.31";
-        long versionCode = 36L;
+        long versionCode = 39L;
         try {
             PackageInfo pi = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
             if (pi != null) {
@@ -76,6 +76,8 @@ final class DiagnosticExporter {
                 .append(" | turbo=").append(GameConfigManager.isTurboEnabled(context)).append("\n");
         sb.append("Display: edge=").append(edge).append("p | fps_cap=").append(fps)
                 .append(" | low_end_fx=").append(GameConfigManager.isLowEndEffectsEnabled(context))
+                .append(" | reduce540=").append(context.getSharedPreferences(GameConfigManager.PREF_NAME, 0)
+                        .getBoolean("reduce_native_540", false))
                 .append(" | profile=").append(GameConfigManager.getPerfProfileIdx(context)).append("\n");
 
         File storageDir = GameConfigManager.getStorageDir(context);

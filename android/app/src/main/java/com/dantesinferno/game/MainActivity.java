@@ -242,7 +242,7 @@ public class MainActivity extends SDLActivity {
     public static native void nativeSetGpuTurbo(boolean enable);
     public static native void nativeSetNativeRenderer(boolean enabled);
     public static native void nativeSetLowEndEffects(boolean enabled);
-    public static native void nativeSetOutputEdge(int edge);
+    public static native void nativeSetOutputEdge(int edge, boolean reduce540, boolean rescue);
     public static native void nativeSetGraphicsConfig(int resScale, boolean vsync, String presentEffect, boolean asyncShaders, int pipelineThreads, int presentMode, int anisotropic);
     public static native void nativeSetExtendedConfig(int perfProfile, int userLanguage, double ultrawideAspect, boolean fifoRelaxed, int fpsLimit, boolean fill43);
     public static native void nativeSetFpsLimit(int fpsLimit);
@@ -666,7 +666,8 @@ public class MainActivity extends SDLActivity {
                 + ", lowEndEffects=" + lowEndEffects);
         nativeSetNativeRenderer(useNativeRenderer);
         nativeSetLowEndEffects(lowEndEffects);
-        nativeSetOutputEdge(mSessionEdge);
+        nativeSetOutputEdge(mSessionEdge, GameConfigManager.reduceNative540(this),
+                retry || rendererSession.safe);
 
         nativeSetGraphicsConfig(resScale, vsync, presentEffect, asyncShaders, pipelineThreads, presentMode, anisotropic);
 

@@ -556,6 +556,16 @@ public class GameConfigManager {
     }
 
     // Graphics Settings Accessors
+    public static boolean reduceNative540(Context context) {
+        return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                .getBoolean("reduce_native_540", false);
+    }
+
+    public static void setReduceNative540(Context context, boolean enabled) {
+        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+                .edit().putBoolean("reduce_native_540", enabled).apply();
+    }
+
     public static int getResolutionScaleIdx(Context context) {
         return context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
                       .getInt(PREF_RES_SCALE_IDX, 0); // 0 = 720p 1x
@@ -766,10 +776,17 @@ public class GameConfigManager {
         int clamped = (idx >= 1) ? 1 : 0;
         boolean quality = (clamped == 1);
         boolean useTurnip = isTurnipEnabled(context);
-        context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
+        // A quick profile must not silently undo a low resolution and its
+        // frame limit on the other tab. Keep the standard presets otherwise.
+        SharedPreferences settings = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE);
+        int selected = settings.getInt(PREF_RES_SCALE_IDX, 0);
+        boolean lowOutput = selected == 3 || selected == 4;
+        settings.edit()
                 .putInt(PREF_PERF_PROFILE_IDX, clamped)
-                .putInt(PREF_FPS_LIMIT_IDX, GamePerformance.FPS_MODE_AUTO)
-                .putInt(PREF_RES_SCALE_IDX, quality ? 1 : 0)
+                .putInt(PREF_FPS_LIMIT_IDX, lowOutput
+                        ? settings.getInt(PREF_FPS_LIMIT_IDX, GamePerformance.FPS_MODE_AUTO)
+                        : GamePerformance.FPS_MODE_AUTO)
+                .putInt(PREF_RES_SCALE_IDX, lowOutput ? selected : (quality ? 1 : 0))
                 .putInt(PREF_ANISOTROPIC_IDX, 0)
                 .putInt(PREF_PRESENT_EFFECT_IDX, 0)
                 .putBoolean(PREF_ASYNC_SHADERS, true)

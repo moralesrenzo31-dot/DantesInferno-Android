@@ -125,6 +125,15 @@ inline bool TryLoadCallback(uint32_t pc, PPCContext& ctx, uint8_t* base, Access&
       store(ctx, base);
       return true;
     }
+    case 0x822D2A40u: {
+      // TU2 cinematic state query (#6): lwz r11,928(r3) / rlwinm
+      // r3,r11,31,31,31 / blr. Keep the caller's state on any mismatch.
+      if (!matches(0x816303A0u, 0x5563FFFEu, 0x4E800020u, 0x00000000u) ||
+          !range(arg, 0x3A0u, 4)) return false;
+      ctx.r11.u64 = read(arg + 0x3A0u);
+      ctx.r3.u64 = (ctx.r11.u32 >> 1) & 1u;
+      return true;
+    }
     case 0x822256A0u: {
       // TU2 only. Adjacent handlers use the same prefix for register and
       // unregister. Read the actual tail, never infer it from the neighbour.

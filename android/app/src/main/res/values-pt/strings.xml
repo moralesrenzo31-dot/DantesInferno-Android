@@ -85,6 +85,7 @@
         <item>1080p</item>
         <item>Tela cheia</item>
         <item>540p</item>
+        <item>360p</item>
     </string-array>
     <string-array name="present_effect_options">
         <item>Bilinear</item>
@@ -179,7 +180,9 @@
     <string name="label_fps_opacity">Opacidade do Contador FPS:</string>
     <string name="section_graphics_vulkan">CONFIGURAÇÕES GRÁFICAS (VULKAN)</string>
     <string name="label_resolution_scale">Escala de Resolução:</string>
-    <string name="desc_resolution_scale">Limita o lado menor da imagem do jogo. Os controles mantêm a resolução da tela.</string>
+    <string name="opt_reduce_540">Reduzir carga em 540p</string>
+    <string name="desc_reduce_540">Somente no Nativo. Renderiza diretamente em 960 × 540. Desative se os efeitos ficarem incorretos. Reinicie o jogo para aplicar.</string>
+    <string name="desc_resolution_scale">No Nativo, 360p renderiza em 640 × 360. Os controles permanecem nítidos. Reinicie o jogo para aplicar.</string>
     <string name="label_present_effect">Filtro de Pós-Processamento:</string>
     <string name="desc_present_effect">Bilinear ou suavização FXAA.</string>
     <string name="label_anisotropic">Filtro Anisotrópico (Textura):</string>
@@ -228,7 +231,7 @@
 
     <string name="section_perf_profile">DESEMPENHO E IDIOMA</string>
     <string name="label_perf_profile">Perfil de Desempenho:</string>
-    <string name="desc_perf_profile">Equilibrado usa saída 720p e Qualidade usa saída 1080p. Ambos mantêm shaders assíncronos e filtragem leve.</string>
+    <string name="desc_perf_profile">Equilibrado usa 720p e Qualidade usa 1080p. Em 360p ou 540p, a resolução e o limite de FPS são mantidos.</string>
     <string name="label_fps_limit">Meta de FPS e Guardião Térmico:</string>
     <string name="desc_fps_limit">Auto busca 60 FPS e reduz para 40 sob carga prolongada ou calor moderado. Com calor intenso, reduz para 30. Em 90 Hz prioriza 45 FPS.</string>
     <string-array name="fps_limit_options">

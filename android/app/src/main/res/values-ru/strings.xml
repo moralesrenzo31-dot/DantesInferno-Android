@@ -85,6 +85,7 @@
         <item>1080p</item>
         <item>Размер экрана</item>
         <item>540p</item>
+        <item>360p</item>
     </string-array>
     <string-array name="present_effect_options">
         <item>Билинейный</item>
@@ -179,7 +180,9 @@
     <string name="label_fps_opacity">Прозрачность счётчика FPS:</string>
     <string name="section_graphics_vulkan">ГРАФИЧЕСКИЕ НАСТРОЙКИ (VULKAN)</string>
     <string name="label_resolution_scale">Масштаб разрешения:</string>
-    <string name="desc_resolution_scale">Ограничивает короткую сторону изображения. Разрешение сенсорных кнопок сохраняется.</string>
+    <string name="opt_reduce_540">Снизить нагрузку в 540p</string>
+    <string name="desc_reduce_540">Только в нативном режиме. Рендеринг сразу в 960 × 540. При искажении эффектов отключите опцию. Перезапустите игру.</string>
+    <string name="desc_resolution_scale">В нативном режиме 360p даёт 640 × 360. Чёткость сенсорных кнопок сохраняется. Перезапустите игру для применения.</string>
     <string name="label_present_effect">Фильтр постобработки:</string>
     <string name="desc_present_effect">Билинейный фильтр или сглаживание FXAA.</string>
     <string name="label_anisotropic">Анизотропная фильтрация (текстуры):</string>
@@ -228,7 +231,7 @@
 
     <string name="section_perf_profile">ПРОИЗВОДИТЕЛЬНОСТЬ И ЯЗЫК</string>
     <string name="label_perf_profile">Профиль производительности:</string>
-    <string name="desc_perf_profile">«Баланс» выводит изображение в 720p, а «Качество» — в 1080p. В обоих профилях используются асинхронные шейдеры и лёгкая фильтрация.</string>
+    <string name="desc_perf_profile">«Баланс» использует 720p, «Качество» — 1080p. При выборе 360p или 540p сохраняются разрешение и лимит FPS.</string>
     <string name="label_fps_limit">Лимит FPS и термозащита:</string>
     <string name="desc_fps_limit">Авто стремится к 60 FPS, снижает до 40 при длительной нагрузке или умеренном нагреве и до 30 при сильном нагреве. При 90 Гц цель — 45 FPS.</string>
     <string-array name="fps_limit_options">

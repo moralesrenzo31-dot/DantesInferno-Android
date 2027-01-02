@@ -151,6 +151,7 @@ namespace renderer {
 void SuspendSurface();
 bool ResumeSurface();
 void SavePsoCacheAsync();
+bool RunWhenPrecompiled(std::function<void()> done);
 }  // namespace renderer
 #endif
 
@@ -9201,7 +9202,20 @@ void ReXApp::SetupOverlays(rex::ui::Presenter* presenter, rex::ui::ImmediateDraw
 }
 
 void ReXApp::LaunchModule() {
+#if defined(__ANDROID__) && defined(DANTESINFERNO_NATIVE_RENDERER)
+  // Do not let game timers run several seconds ahead of the first native
+  // frame on a cold cache. The SDL event loop must remain free to pump.
+  if (shutting_down_.load(std::memory_order_acquire)) return;
+  if (dantes::IsXenosHostRenderingDisabled() &&
+      renderer::RunWhenPrecompiled([this]() {
+        if (!shutting_down_.load(std::memory_order_acquire)) LaunchModule();
+      })) {
+    dantes::WriteBootDiagnosticLine("Native launch deferred until graphics are ready");
+    return;
+  }
+#endif
   app_context().CallInUIThreadDeferred([this]() {
+    if (shutting_down_.load(std::memory_order_acquire)) return;
 #if !defined(__ANDROID__)
     // Register the achievement notification callback now that the runtime and
     // KernelState are guaranteed to exist. Done here (not OnCreateDialogs)
