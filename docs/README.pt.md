@@ -66,11 +66,11 @@ Diferente de emuladores tradicionais ou JIT, a recompilação estática traduz p
 
 ---
 
-## ✨ Novidades da `v1.0.31` (`versionCode 37`)
+## ✨ Novidades da `v1.0.31` (`versionCode 38`)
 
-**[Compilação 37](https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/tag/v1.0.31-build.37)** · Instale o APK por cima da versão atual (preserva saves, ajustes, drivers e DLCs). Adiciona o modo opcional **4:3 · Tela cheia** apenas para telas 4:3 (`#24`, oculto em celulares `16:9`/`20:9`), corrige entrada e foco de controles externos (`#8`), registra o callback TU2 `0x822256A0` detectado em *Julgamentos de Santa Lúcia* (`#19`, `#8`) e grava em segundo plano a cada 120 ms a lista de shaders/pipelines (`pipelines.bin`) com checkpoint PSO em 5 s para preservar o pré-aquecimento nas próximas sessões (`#7`, `#4`).
+**[Compilação 38](https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/tag/v1.0.31-build.38)** · Instale sobre a versão anterior para manter os jogos salvos e as configurações. Escolha **Nativo · 4:3 Ver+** para manter as proporções dos vídeos. Ajustamos as transições dos menus e vídeos, corrigimos uma causa de encerramento após uma cena no jogo base e ajustamos o carregamento repetido em Santa Lúcia. Em aparelhos mais modestos, teste **Nativo, 540p e efeitos leves**. Se o problema persistir, envie o diagnóstico da compilação 38.
 
-- **SHA-256 do APK (`dantes_inferno_arm64.apk`):** `63c667cd2e2cc31ca40e98690b6ba3b54689a93efe19896486e7dd7f84503300` (`39.806.753` bytes, alinhamento ELF `16 KiB` em Base e TU2, mesma assinatura v2 para atualização sem perder dados).
+- **SHA-256 do APK (`dantes_inferno_arm64.apk`):** `84714cd602cfbed8ba667404376958bb3bd9a3b9efc3bdfcd1d92ce10d9272cd` (`39.806.753` bytes, alinhamento ELF `16 KiB` em Base e TU2, mesma assinatura v2 para atualização sem perder dados).
 - **Novo Launcher estilo console (4 idiomas), Meu Dispositivo, Backup Atômico de Saves e Diagnóstico Limpo:** guia de driver por GPU, autoconfiguração segura apenas em instalações novas (preservando ajustes e Turnip ao atualizar), backup/restauração `.zip` atômica com rollback em caso de erro e exportação limpa de diagnóstico (`DI31` + `sid=`).
 - **Correções TU2 (#4, #11, #17, #19) e recuperação de superfície/cache PSO (#18, #7, #12, #15, #16):** registra os thunks ausentes da TU2 (`0x82531488`, `0x82531470`, `0x825B4998..E0`), remove o replay inválido `sub_8295BDB8`, aceita STFS e `.zip` no instalador TU2, adiciona **Desativar patch TU2 (voltar para Base 1.0)** protegendo saves/DLCs, corrige reanexação da superfície Vulkan no Android 14 e preserva o `VkPipelineCache` no driver do sistema. Verificado no POCO F5 Pro; dispositivos externos seguem pendentes de confirmação.
 

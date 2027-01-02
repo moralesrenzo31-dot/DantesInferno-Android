@@ -41,14 +41,30 @@ struct FlatMaskState {
   bool has_fullscreen_video = false;
   uint32_t world_depth_draws = 0;
   unsigned flat_transition = 0;
+  bool previous_flat = false;
 
-  float Consume(float flat_content_scale) noexcept {
+  // A centered HUD can be drawn on any world frame. Only promote a full
+  // movie or a screen-sized UI backdrop over a *live* 3D pass.
+  void ObserveBackdrop(bool movie, bool ui, bool screen_texture, bool full_rect,
+                       bool depth_test, uint32_t vertices) noexcept {
+    if (movie || (ui && screen_texture && full_rect && !depth_test &&
+                  vertices >= 3u && vertices <= 6u)) {
+      has_fullscreen_video = true;
+    }
+  }
+
+  float Consume(float flat_content_scale, bool repeat = false) noexcept {
+    // A repeated front buffer is the same image, even if no VP6 draw was
+    // submitted for this swap. Do not advance the fade on duplicate swaps.
+    if (repeat && !has_centered_layer && !has_world_geometry && !has_fullscreen_video)
+      return previous_flat ? flat_content_scale : 1.0f;
     const bool flat =
         has_fullscreen_video || (has_centered_layer && !has_world_geometry);
     const bool fade = !flat && has_centered_layer && world_depth_draws <= 2u &&
                       flat_transition != 0u;
     flat_transition = flat ? 2u : (fade ? flat_transition - 1u : 0u);
-    const float scale = (flat || fade) ? flat_content_scale : 1.0f;
+    previous_flat = (flat || fade) && flat_content_scale < 1.0f;
+    const float scale = previous_flat ? flat_content_scale : 1.0f;
     world_depth_draws = 0;
     has_centered_layer = has_world_geometry = has_fullscreen_video = false;
     return scale;

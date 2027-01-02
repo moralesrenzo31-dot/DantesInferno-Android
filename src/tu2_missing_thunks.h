@@ -75,6 +75,20 @@ inline int16_t SignExtend16(uint32_t insn) noexcept {
   return static_cast<int16_t>(insn & 0xFFFFu);
 }
 
+inline constexpr uint32_t kLoadListener = 0x822256A0u;
+
+template <typename Access>
+inline bool LoadListenerTail(const uint8_t* base, Access&& access, uint32_t& tail) noexcept {
+  constexpr uint32_t pc = kLoadListener;
+  return base && access(pc, 20u, false) &&
+         guest::Load32(base, pc) == 0x3D6082CDu &&
+         guest::Load32(base, pc + 4) == 0x7C651B78u &&
+         guest::Load32(base, pc + 8) == 0x38800011u &&
+         guest::Load32(base, pc + 12) == 0x806BE1FCu &&
+         DecodeUnconditionalBranch(pc + 16, guest::Load32(base, pc + 16), tail) &&
+         (tail == 0x82207398u || tail == 0x82207480u);
+}
+
 // These TU2-only indirect entries were absent from the generated map.
 // Compare against the loaded revision before handling them. Never guess a
 // return value for a different entry or advance a stream on a rejected call.
@@ -116,11 +130,7 @@ inline bool TryLoadCallback(uint32_t pc, PPCContext& ctx, uint8_t* base, Access&
       // unregister. Read the actual tail, never infer it from the neighbour.
       constexpr uint32_t slot = 0x82CCE1FCu;
       uint32_t tail = 0;
-      if (!matches(0x3D6082CDu, 0x7C651B78u, 0x38800011u, 0x806BE1FCu) ||
-          !access(pc + 16, 4, false) ||
-          !DecodeUnconditionalBranch(pc + 16, read(pc + 16), tail) ||
-          (tail != 0x82207398u && tail != 0x82207480u) ||
-          !access(slot, 4, false)) return false;
+      if (!LoadListenerTail(base, access, tail) || !access(slot, 4, false)) return false;
       const uint32_t receiver = read(slot);
       if (!range(receiver, 0, 4) || !range(arg, 0, 4)) return false;
       const auto saved3 = ctx.r3, saved4 = ctx.r4, saved5 = ctx.r5, saved11 = ctx.r11;

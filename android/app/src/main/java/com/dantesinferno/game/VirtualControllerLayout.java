@@ -727,6 +727,7 @@ public class VirtualControllerLayout extends RelativeLayout {
      * so focus loss, app switches, pause overlays, or edit mode never leave an input stuck.
      */
     public void releaseAllInputs() {
+        finishStartPulse();
         frontMenu.cancel();
         mAnyTouchActive = false;
         stopCameraSwipe();
@@ -1176,8 +1177,7 @@ public class VirtualControllerLayout extends RelativeLayout {
         if (btnSendStart != null) {
             btnSendStart.setOnClickListener(v -> {
                 setPauseOverlayVisible(false);
-                dispatchButton(KeyEvent.KEYCODE_BUTTON_START, true);
-                handler.postDelayed(() -> dispatchButton(KeyEvent.KEYCODE_BUTTON_START, false), 90L);
+                sendStartPulse();
             });
         }
 
@@ -1484,7 +1484,31 @@ public class VirtualControllerLayout extends RelativeLayout {
         });
     }
 
+    // The pause overlay sends a short synthetic START. It owns the release
+    // until focus is lost or a real touch takes over the virtual button.
+    private boolean startPulseActive;
+    private final Runnable releaseStartPulse = this::finishStartPulse;
+
+    private void finishStartPulse() {
+        if (!startPulseActive) return;
+        handler.removeCallbacks(releaseStartPulse);
+        startPulseActive = false;
+        dispatchButton(KeyEvent.KEYCODE_BUTTON_START, false);
+    }
+
+    private void sendStartPulse() {
+        if (startPulseActive || (btnStart != null && btnStart.isPressed())) return;
+        dispatchButton(KeyEvent.KEYCODE_BUTTON_START, true);
+        startPulseActive = true;
+        if (!handler.postDelayed(releaseStartPulse, 90L)) finishStartPulse();
+    }
+
     private void dispatchButton(int keyCode, boolean pressed) {
+        if (keyCode == KeyEvent.KEYCODE_BUTTON_START && startPulseActive) {
+            handler.removeCallbacks(releaseStartPulse);
+            startPulseActive = false;
+            if (pressed) return; // Already down. The finger now owns the release.
+        }
         try {
             if (pressed) {
                 SDLControllerManager.onNativePadDown(VIRTUAL_DEVICE_ID, keyCode);

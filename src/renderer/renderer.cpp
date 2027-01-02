@@ -1765,6 +1765,10 @@ void StartPrecompile() {
   Precompile& c = g_precompile;
   c.shaders_total = uint32_t(seen.size());
   c.pipelines_total = uint32_t(g_pipeline_storage->pipelines().size());
+  c.cancel = false;
+  c.shaders_done = 0;
+  c.pipelines_done = 0;
+  c.pipelines = false;
   c.start = std::chrono::steady_clock::now();
   c.finished = false;
   c.finished_fast.store(false, std::memory_order_release);
@@ -1803,6 +1807,14 @@ void StartPrecompile() {
                 c.cancel ? " (cancelled)" : "");
     if (!c.cancel) SavePsoCache();
 #if defined(__ANDROID__)
+    // Tag only a successful pass. During warmup this file stays empty.
+    // Reopen in place so a removed startup marker is never resurrected.
+    if (!c.cancel && !g_startup_marker.empty() && c.pipelines_done == c.pipelines_total) {
+      if (std::FILE* f = path_util::Open(g_startup_marker, "r+b")) {
+        std::fputc('W', f);
+        std::fclose(f);
+      }
+    }
     dantes::WriteBootDiagnosticLine(fmt::format("Native warmup returned ms={} pipelines={} cancelled={}",
         int(seconds * 1000), c.pipelines_done.load(), c.cancel.load()));
 #endif
@@ -1957,17 +1969,26 @@ bool Start(rex::ui::Window* window, const std::filesystem::path& cache_dir, std:
     if (glyph) return glyph;
     return g_mod_loader ? g_mod_loader->Replace(hash, loaded) : nullptr;
   }, [](uint64_t hash) { return g_mod_loader || ButtonGlyphs::NeedsLargeMip(hash); });
+  bool completed_warmup = false;
   if (!cache_dir.empty()) {
     std::error_code ec;
     g_startup_marker = cache_dir / "dante" / "startup.lock";
     std::filesystem::create_directories(g_startup_marker.parent_path(), ec);
     g_safe_start = std::filesystem::exists(g_startup_marker, ec);
     if (g_safe_start) {
-      REXLOG_WARN(
-          "DanteDevice: the previous start did not reach gameplay; starting without the Vulkan "
-          "pipeline cache and compiling on demand");
+      // An empty marker (including legacy builds) remains fail-safe. Only
+      // trust the portable list if the last warmup demonstrably completed.
+      if (std::FILE* f = path_util::Open(g_startup_marker, "rb")) {
+        completed_warmup = std::fgetc(f) == 'W' && std::fgetc(f) == EOF && !std::ferror(f);
+        std::fclose(f);
+      }
+      REXLOG_WARN("DanteDevice: previous start incomplete; bypassing driver cache");
     }
-    if (std::FILE* f = path_util::Open(g_startup_marker, "wb")) std::fclose(f);
+    if (std::FILE* f = path_util::Open(g_startup_marker, "wb")) {
+      if (std::fclose(f) != 0) completed_warmup = false;
+    } else {
+      completed_warmup = false;
+    }
     // The list installed with the game, then what this player's runs added.
     g_pipeline_storage =
         std::make_unique<PipelineStorage>(cache_dir / "dante" / "pipelines.bin",
@@ -2005,7 +2026,11 @@ bool Start(rex::ui::Window* window, const std::filesystem::path& cache_dir, std:
   dantes::WriteBootDiagnosticLine(fmt::format("Native warmup safe={} stored={} shaders={}",
       g_safe_start, g_pipeline_storage ? g_pipeline_storage->pipelines().size() : 0,
       g_pipeline_storage ? g_pipeline_storage->shaders().size() : 0));
-  if (!g_safe_start) StartPrecompile();
+  if (!g_safe_start || completed_warmup) {
+    if (g_safe_start)
+      dantes::WriteBootDiagnosticLine("Native warmup portable only, serial recovery");
+    StartPrecompile();
+  }
 #else
   StartPrecompile();
 #endif
@@ -2816,7 +2841,8 @@ void AfterSwap(const CallArgs& a, const uint8_t* base, bool log_next_frame) {
   }
 #if defined(__ANDROID__)
   {
-    if (g_draw_renderer) flat_scale = g_draw_renderer->ConsumeFlatScale();
+    if (g_draw_renderer)
+      flat_scale = g_draw_renderer->ConsumeFlatScale(g_swap_draws == 0 && g_swap_resolves == 0);
     const bool frame_had_video = g_draw_renderer && g_draw_renderer->ConsumeVideoFrameDrawn(g_swap_draws, g_swap_resolves);
     dantes::ReportHudSceneFrame(g_swap_draws, frame_had_video && g_swap_draws <= 12u, g_swap_resolves);
     const auto now_slow = std::chrono::steady_clock::now();

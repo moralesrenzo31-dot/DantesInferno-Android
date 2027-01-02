@@ -439,6 +439,12 @@ void LogUnknownTu2Target(uint32_t target, uint32_t lr, const uint8_t* base) noex
 
 namespace dantes {
 
+bool TryExecuteTu2UnresolvedThunk(uint32_t target, PPCContext& ctx, uint8_t* base) noexcept;
+
+static void Tu2LoadListener(PPCContext& ctx, uint8_t* base) {
+  TryExecuteTu2UnresolvedThunk(tu2::kLoadListener, ctx, base);
+}
+
 void RegisterTu2MissingFunctions(rex::runtime::FunctionDispatcher* dispatcher,
                                  uint8_t* base) noexcept {
   if (!dispatcher || !base) return;
@@ -447,6 +453,16 @@ void RegisterTu2MissingFunctions(rex::runtime::FunctionDispatcher* dispatcher,
   };
 
   int registered = 0;
+  // A direct dispatcher lookup does not pass through the indirect-call
+  // fallback. Keep this TU2 listener available across successive loads.
+  uint32_t tail = 0;
+  if (!dispatcher->GetFunction(tu2::kLoadListener) &&
+      tu2::LoadListenerTail(base, GuestRangeReadable, tail) &&
+      dispatcher->GetFunction(tail) &&
+      dispatcher->SetFunction(tu2::kLoadListener, &Tu2LoadListener)) {
+    ++registered;
+    WriteBootDiagnosticLine("TU2 load listener registered");
+  }
   if (!dispatcher->GetFunction(tu2::kTu2SubobjectFn) &&
       tu2::MatchesSubobjectGetter(base, readable) &&
       dispatcher->SetFunction(tu2::kTu2SubobjectFn, &tu2::GetTu2Subobject)) {
@@ -513,10 +529,14 @@ void RegisterTu2MissingFunctions(rex::runtime::FunctionDispatcher* dispatcher,
 bool TryExecuteTu2UnresolvedThunk(uint32_t target, PPCContext& ctx, uint8_t* base) noexcept {
   if (tu2::TryLoadCallback(target, ctx, base, GuestRangeReadable, DispatchTu2Registered,
                            sub_826B89A0, sub_822C3818)) {
-    if (target == 0x822256A0u) {
-      static std::atomic_flag noted = ATOMIC_FLAG_INIT;
-      if (!noted.test_and_set(std::memory_order_relaxed))
-        WriteBootDiagnosticLine("TU2 callback 822256A0 dispatched");
+    if (target == tu2::kLoadListener) {
+      static std::atomic<unsigned> calls{0};
+      const unsigned call = calls.fetch_add(1, std::memory_order_relaxed) + 1u;
+      if (call <= 8u) {
+        char line[96];
+        std::snprintf(line, sizeof(line), "TU2 callback 822256A0 dispatched #%u", call);
+        WriteBootDiagnosticLine(line);
+      }
     }
     return true;
   }

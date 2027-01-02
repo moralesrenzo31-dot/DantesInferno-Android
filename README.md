@@ -66,11 +66,11 @@ Unlike traditional emulators or JIT runtimes, static recompilation translates th
 
 ---
 
-## ✨ What's New in `v1.0.31` (`versionCode 37`)
+## ✨ What's New in `v1.0.31` (`versionCode 38`)
 
-**[Build 37](https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/tag/v1.0.31-build.37)** · Install over your existing app (keeps saves, settings, drivers, and DLCs). Adds an optional **4:3 · Full screen** mode for 4:3 displays (`#24`, hidden on normal `16:9`/`20:9` phones), fixes external gamepad input & focus recovery (`#8`), adds the missing TU2 callback `0x822256A0` hit in *Trials of St. Lucia* (`#19`, `#8`), and flushes the shader/pipeline draw list (`pipelines.bin`) in the background every 120 ms with a 5 s PSO checkpoint so repeat-run startup warmup survives process exits (`#7`, `#4`).
+**[Build 38](https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/tag/v1.0.31-build.38)** · Install over the previous app to keep saves and settings. Select **Native · 4:3 Ver+** for the original movie proportions. We adjusted menu and video transitions, guarded a crash after a cutscene in the base game, and improved repeated loading in Trials of St. Lucia. On slower devices try **Native, 540p and light effects**. Please retest on your device and include a build 38 diagnostic if the problem persists.
 
-- **APK SHA-256 (`dantes_inferno_arm64.apk`):** `63c667cd2e2cc31ca40e98690b6ba3b54689a93efe19896486e7dd7f84503300` (`39,806,753` bytes, `16 KiB` ELF alignment on Base & TU2, same v2 signing key as build 36).
+- **APK SHA-256 (`dantes_inferno_arm64.apk`):** `84714cd602cfbed8ba667404376958bb3bd9a3b9efc3bdfcd1d92ce10d9272cd` (`39,806,753` bytes, `16 KiB` ELF alignment on Base & TU2, same v2 signing key as build 36).
 - **Redesigned 4-Language Minimalist Console Launcher & Hardware Advisor (`DeviceAdvisor`, `SaveBackupManager`, `DiagnosticExporter`):**
   - Clean console-style layout (**English / Español / Português / Русский**) with **My Device** hardware inspection, clear per-GPU driver guidance, 1-tap **Auto-Configure**, automatic first-run defaults strictly on brand-new installs (preserving all existing settings & custom Turnip profiles on upgrades), and explicit **requested vs next-launch engine** display.
   - **Atomic Save Backup & Restore (`.zip`):** two-phase staging with overwrite confirmation and automatic rollback on failure — never touches DLCs, `default.xex`, or existing saves if an archive fails validation.

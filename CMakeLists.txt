@@ -57,6 +57,36 @@ if(ANDROID)
 
     if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated/default/sources.cmake")
         include("${CMAKE_CURRENT_SOURCE_DIR}/generated/default/sources.cmake")
+
+        # Base only. Redirect a failed queue allocation to its original
+        # unlock/error exit. Keep the generated sources and TU2 untouched.
+        set(queue_unit "${CMAKE_CURRENT_SOURCE_DIR}/generated/default/dantes_inferno_recomp.110.cpp")
+        set(queue_fixed "${CMAKE_CURRENT_BINARY_DIR}/base_fixed/dantes_inferno_recomp.110.cpp")
+        list(FIND GENERATED_SOURCES "${queue_unit}" queue_idx)
+        if(queue_idx LESS 0)
+            message(FATAL_ERROR "Base queue guard needs review after code generation")
+        endif()
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${queue_unit}")
+        file(READ "${queue_unit}" queue_code)
+        set(null_branch "if (ctx.cr0.eq) goto loc_823B4B14;")
+        string(FIND "${queue_code}" "${null_branch}" branch_pos)
+        string(FIND "${queue_code}" "${null_branch}" last_branch REVERSE)
+        string(FIND "${queue_code}" "ctx.lr = 0x823B4AE0;" alloc_pos)
+        string(FIND "${queue_code}" "loc_823B4C28:" exit_pos)
+        string(FIND "${queue_code}" "ctx.lr = 0x823B4C3C;" unlock_pos)
+        math(EXPR delta "${branch_pos} - ${alloc_pos}")
+        math(EXPR tail "${unlock_pos} - ${exit_pos}")
+        if(alloc_pos LESS 0 OR NOT branch_pos EQUAL last_branch OR
+           delta LESS 1 OR delta GREATER 300 OR NOT exit_pos GREATER branch_pos OR
+           tail LESS 1 OR tail GREATER 600)
+            message(FATAL_ERROR "Unexpected Base allocator or cleanup path at 823B4AE0")
+        endif()
+        string(REPLACE "${null_branch}" "if (ctx.cr0.eq) goto loc_823B4C28;"
+               queue_code "${queue_code}")
+        file(CONFIGURE OUTPUT "${queue_fixed}" CONTENT "@queue_code@" @ONLY)
+        unset(queue_code)
+        list(REMOVE_AT GENERATED_SOURCES ${queue_idx})
+        list(INSERT GENERATED_SOURCES ${queue_idx} "${queue_fixed}")
     endif()
 
     set(DANTES_ANDROID_SOURCES

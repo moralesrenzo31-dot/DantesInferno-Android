@@ -68,6 +68,8 @@ REXCVAR_DEFINE_BOOL(dante_ui_16_9, true, "Graphics",
                     "renderer=dante: draw menus and the HUD in a centred 16:9 area on non-16:9 "
                     "screens instead of stretching them");
 
+REXCVAR_DEFINE_BOOL(dante_compact_particles, false, "Graphics",
+                    "540p: thin dense particle bursts only when reduced effects are enabled");
 REXCVAR_DEFINE_BOOL(dante_low_end_effects, false, "Graphics",
                     "renderer=dante: reduce heavy translucent particle overdraw, clamp large "
                     "SW-decoded BC textures to mip 1 on Mali, and use full-rate bilinear mips");
@@ -466,6 +468,7 @@ struct DrawRenderer::Impl {
 #endif
   bool cached_present_letterbox = false;
   bool cached_low_end_effects = false;
+  bool compact_particles = false;
   uint64_t frame_depth_post_ps_hash = 0;
   uint64_t particles_thinned_draws = 0;
 
@@ -1232,6 +1235,7 @@ DrawRenderer::DrawRenderer(dl::IRenderDevice* device, dl::IDeviceContext* contex
   impl_->cached_ui_16_9 = REXCVAR_GET(dante_ui_16_9);
   impl_->cached_present_letterbox = rex::cvar::Query<bool>("present_letterbox");
   impl_->cached_low_end_effects = REXCVAR_GET(dante_low_end_effects);
+  impl_->compact_particles = impl_->cached_low_end_effects && REXCVAR_GET(dante_compact_particles);
   impl_->Initialize();
 }
 
@@ -1253,12 +1257,15 @@ void DrawRenderer::SetBoundRenderTargets(uint32_t color_count, dl::ITextureView*
 void DrawRenderer::SetFrame(uint64_t frame) {
   impl_->frame = frame;
 #if defined(__ANDROID__)
-  impl_->flat_content_scale = dantes::vertical::FlatContentScale();
+  const float next_scale = dantes::vertical::FlatContentScale();
+  if (impl_->flat_content_scale != next_scale) impl_->flat_mask = {};
+  impl_->flat_content_scale = next_scale;
 #endif
   impl_->InvalidateBoundState();
   impl_->cached_ui_16_9 = REXCVAR_GET(dante_ui_16_9);
   impl_->cached_present_letterbox = rex::cvar::Query<bool>("present_letterbox");
   impl_->cached_low_end_effects = REXCVAR_GET(dante_low_end_effects);
+  impl_->compact_particles = impl_->cached_low_end_effects && REXCVAR_GET(dante_compact_particles);
   impl_->frame_depth_post_ps_hash = 0;
   const uint64_t tex_gen = impl_->textures ? impl_->textures->Generation() : 0;
   if (tex_gen != impl_->cached_tex_gen || impl_->total_material_srbs > kMaxMaterialSrbs) {
@@ -1672,7 +1679,8 @@ bool DrawRenderer::DrawUnchecked(const rg::RegisterFile& regs, const TranslatedS
   uint32_t point_index_load_address = 0;
   xenos::Endian point_index_endian = xenos::Endian::kNone;
   if (points) {
-    const uint32_t step = (eligible_particle_thin && count >= 16u) ? 2u : 1u;
+    const uint32_t step = (eligible_particle_thin && count >= 16u)
+                              ? (m.compact_particles && count >= 128u ? 4u : 2u) : 1u;
     if (step > 1u) ++m.particles_thinned_draws;
     indices.reserve(size_t((count + step - 1u) / step) * 5);
     bool first = true;
@@ -1705,7 +1713,8 @@ bool DrawRenderer::DrawUnchecked(const rg::RegisterFile& regs, const TranslatedS
         indices.insert(indices.end(), {vertex(0), vertex(i - 1), vertex(i)});
       }
     } else {
-      const uint32_t q_step = (eligible_particle_thin && count >= 32u) ? 8u : 4u;
+      const uint32_t q_step = (eligible_particle_thin && count >= 32u)
+                                  ? (m.compact_particles && count >= 512u ? 16u : 8u) : 4u;
       if (q_step > 4u) ++m.particles_thinned_draws;
       for (uint32_t q = 0; q + 3 < count; q += q_step) {
         indices.insert(indices.end(), {vertex(q), vertex(q + 1), vertex(q + 2), vertex(q),
@@ -1714,8 +1723,9 @@ bool DrawRenderer::DrawUnchecked(const rg::RegisterFile& regs, const TranslatedS
     }
     index32 = true;
   } else if (eligible_particle_thin && is_independent_quad_array()) {
-    indices.reserve(count / 2u + 6u);
-    for (uint32_t q = 0; q + 5u < count; q += 12u) {
+    const uint32_t stride = m.compact_particles && count >= 768u ? 24u : 12u;
+    indices.reserve((count / stride + 1u) * 6u);
+    for (uint32_t q = 0; q + 5u < count; q += stride) {
       for (uint32_t k = 0; k < 6u; ++k) indices.push_back(guest_index(q + k));
     }
     index32 = true;
@@ -1883,6 +1893,9 @@ bool DrawRenderer::DrawUnchecked(const rg::RegisterFile& regs, const TranslatedS
   // content that must not be widened by an anamorphic (ultrawide) scale.
   uint32_t video_planes = 0;
   bool video_luma = false;
+#if defined(__ANDROID__)
+  bool bound_movie = false, screen_texture = false;
+#endif
   MaterialKey mat_key{};
   uint64_t mat_h = 0xCBF29CE484222325ull;
   auto push_obj = [&](const void* ptr) {
@@ -1959,6 +1972,16 @@ bool DrawRenderer::DrawUnchecked(const rg::RegisterFile& regs, const TranslatedS
       }
       if (video && dantes::menu::ShouldOmit(m.menu_smoke, fetch_constant,
                                              guest::PhysicalPtr(base, 0))) return true;
+      // Same accepted luma/chroma pairing as the decoder. Interleaved UV
+      // and 8_A/8_B aliases never reach the legacy three k_8 plane count.
+      bound_movie |= video;
+    }
+    if (m.flat_content_scale < 1.0f && is_ui_vs && view && !unused_binding &&
+        !t.is_signed && t.stage == dl::SHADER_TYPE_PIXEL &&
+        fetch_constant.dimension == xenos::DataDimension::k2DOrStacked &&
+        !fetch_constant.stacked && fetch_constant.size_2d.width == 1279 &&
+        fetch_constant.size_2d.height == 719) {
+      screen_texture = true;
     }
 #endif
     if (fetch_constant.format == xenos::TextureFormat::k_8 && !t.is_signed) {
@@ -2107,17 +2130,21 @@ bool DrawRenderer::DrawUnchecked(const rg::RegisterFile& regs, const TranslatedS
 #if defined(__ANDROID__)
   // Match FrontMenuTouch's centered 16:9 region. Do not resize render targets,
   // light buffers, shadows or 3D geometry for the sake of the UI.
-  const bool vertical_flat = m.flat_content_scale < 1.0f && targets.width == 1280 &&
-      targets.height == 720 && (is_ui_vs || (video_planes >= 3 && video_luma));
   const float vertical_scale = m.flat_content_scale;
+  const bool main_target = !targets.shadow_map && targets.width == 1280 &&
+                           targets.height == 720 && targets.color_count != 0;
+  const bool movie = bound_movie || (video_planes >= 3 && video_luma);
+  const bool vertical_flat = vertical_scale < 1.0f && main_target && (is_ui_vs || movie);
   if (vertical_scale < 1.0f) {
     m.flat_mask.has_centered_layer |= vertical_flat;
-    // Fullscreen 16:9 VP6 video (pause backdrop, front end, cutscenes) must
-    // engage the letterbox mask immediately, even on pause open/close frames
-    // where 3D world passes still overlap behind it. Suppressed stuck menu
-    // smoke already returned early in SmokeGuard::ShouldOmit above.
-    if (vertical_flat && video_planes >= 3 && video_luma && !key.depth_write) {
-      m.flat_mask.has_fullscreen_video = true;
+    if (vertical_flat) {
+      const bool full_rect = scissor.offset[0] == 0 && scissor.offset[1] == 0 &&
+          scissor.extent[0] >= targets.width && scissor.extent[1] >= targets.height &&
+          vp.Width >= float(host_x(targets.width)) && vp.Height >= float(host_y(targets.height));
+      // Do not gate movie detection on the inherited z-write bit. A paused
+      // world can still submit hundreds of depth draws behind the backdrop.
+      m.flat_mask.ObserveBackdrop(movie, is_ui_vs, screen_texture, full_rect,
+                                  key.depth_enable, count);
     }
     // HUD draws during gameplay must never crop the world above or below them.
     // Shadow and auxiliary passes can continue behind a paused 16:9 menu.
@@ -2277,9 +2304,9 @@ void DrawRenderer::LogStats() {
       impl_->skipped_pipeline, impl_->uploaded_bytes / 1024);
 }
 
-float DrawRenderer::ConsumeFlatScale() noexcept {
+float DrawRenderer::ConsumeFlatScale(bool repeat) noexcept {
 #if defined(__ANDROID__)
-  return impl_->flat_mask.Consume(impl_->flat_content_scale);
+  return impl_->flat_mask.Consume(impl_->flat_content_scale, repeat);
 #else
   return 1.0f;
 #endif

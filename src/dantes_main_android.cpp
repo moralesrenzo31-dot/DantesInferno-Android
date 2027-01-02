@@ -381,6 +381,8 @@ void ApplyGraphicsConfig() {
     // surface (720p / 1080p / Native via setFixedSize) blits edge-to-edge with zero distortion.
     rex::cvar::SetFlagByName("dante_resolution", "");
     rex::cvar::SetFlagByName("dante_resolution_scale", "1");
+    rex::cvar::SetFlagByName("dante_compact_particles",
+                             g_graphics_config.output_edge == 540 ? "true" : "false");
     rex::cvar::SetFlagByName("dante_low_end_effects",
                              g_graphics_config.low_end_effects ? "true" : "false");
   } else {

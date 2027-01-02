@@ -4,6 +4,18 @@ All notable releases of the **Dante's Inferno Native Android ARM64 Port** (Launc
 
 ---
 
+## [v1.0.31 · Build 38](https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/tag/v1.0.31-build.38)
+
+- **Native Ver+ (#24)** — recognize additional video plane formats and menu backgrounds over live 3D. Keep the mask on repeated frames. Original, Full screen, 16:9 and 20:9 settings remain available as before.
+- **Base game (#24)** — return through the existing unlock path if the queue allocator fails after a movie. This targets the reported null write.
+- **Trials of St. Lucia (#19)** — register the verified TU2 load listener for direct lookups and record the first eight callbacks to help diagnose repeat loads.
+- **Graphics (#6, #7, #12, #30)** — allow a single compiler thread to rebuild known graphics after an interrupted start only when preparation completed. Continue bypassing suspect driver caches. Further reduce dense particle batches when using Native 540p with light effects.
+- **Touch (#28)** — release the START pulse on focus loss and transfer it to a held touch without an extra release.
+- **Needs device confirmation** — menu and movie transitions, the first boss, repeat arena editing, freezes when opening upgrades or saving, and frame times on affected devices.
+- ARM64 APK · 39,799,569 bytes · SHA-256 `84714cd602cfbed8ba667404376958bb3bd9a3b9efc3bdfcd1d92ce10d9272cd`
+
+---
+
 ## [v1.0.31 · Build 37](https://github.com/moralesrenzo31-dot/DantesInferno-Android/releases/tag/v1.0.31-build.37)
 
 - **Optional 4:3 Full Screen & Ver+ Pause Transitions (#24):** added manual **4:3 · Full screen** in *Options → Display → Aspect Ratio* for 4:3 panels (`1.30–1.37`, OFF by default, stored separately in `full_frame_4_3` so `16:9`/`20:9` phones including POCO F5 Pro never see the option or alter saved presets). Fills gameplay, pause, menus, and cutscenes in both Native and Xenos (Base 1.0 & TU2) with live toggle support and `FrontMenuTouch` alignment, and fixes Ver+ 2-frame fade/shadow depth bleed during pause transitions.
